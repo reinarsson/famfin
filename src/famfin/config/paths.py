@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+import platformdirs
 
 
 def resolve_home() -> Path:
@@ -14,11 +17,16 @@ def resolve_home() -> Path:
     Returns:
         The resolved home directory path (not guaranteed to exist).
     """
-    raise NotImplementedError
+    env = os.environ.get("FAMFIN_HOME")
+    if env:
+        return Path(env).expanduser().resolve()
+    return Path(platformdirs.user_data_dir("famfin", appauthor=False)).resolve()
 
 
 def guard_home(home: Path) -> None:
     """Raise an error if *home* is inside a git working tree.
+
+    The home and every parent directory are checked for a ``.git`` entry.
 
     Args:
         home: Directory to check.
@@ -26,7 +34,13 @@ def guard_home(home: Path) -> None:
     Raises:
         ValueError: If *home* is inside a git working tree.
     """
-    raise NotImplementedError
+    resolved = home.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists():
+            raise ValueError(
+                "the famfin home must not be inside a git working tree; "
+                "set FAMFIN_HOME to a directory outside any repository"
+            )
 
 
 def home_layout(home: Path) -> dict[str, Path]:
@@ -38,4 +52,4 @@ def home_layout(home: Path) -> dict[str, Path]:
     Returns:
         Mapping of name to path: config, inbox, archive, data.
     """
-    raise NotImplementedError
+    return {name: home / name for name in ("config", "inbox", "archive", "data")}
