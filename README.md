@@ -30,7 +30,8 @@ the roadmap in [docs/SPEC.md](docs/SPEC.md#roadmap).
 
 ## Install
 
-You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+You need Python 3.12 or newer, linked against SQLite 3.35 or newer (current Python builds are),
+and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/reinarsson/famfin.git
@@ -58,7 +59,7 @@ home inside a git working tree, so your data cannot end up in a repository by ac
 <home>/
   config/    famfin.toml, banks.toml, cards.toml, investments.toml, other.toml
   inbox/     drop downloaded exports here
-  archive/   imported files, moved to archive/<source>/<year>/
+  archive/   imported files, moved to archive/<source>/<year of the latest date in the file>/
   data/      famfin.db (SQLite)
 ```
 
@@ -94,7 +95,8 @@ match = "9012"          # the last digits of the account identifier, never the f
 ```
 
 famfin links each account in an export to a configured account by matching the end of its
-identifier against `match`. Identifiers are only ever shown masked, for example `****012`.
+identifier against `match`. Exactly one account must match: no match, or a match with several
+accounts, fails the file. Identifiers are only ever shown masked, for example `****012`.
 
 ### 3. Import
 
@@ -112,7 +114,8 @@ imported report.xml: balances=1, positions=1, transactions=0
 ```
 
 A file that matches no blueprint or fails validation stays in the inbox, with a reason that names
-what did not match and never shows values from the file.
+what did not match. Reasons never show account identifiers or amounts; at most a date, symbol or
+currency, to point at the problem row.
 
 ### 4. Look at the data
 
@@ -129,7 +132,7 @@ uv run famfin batches list                            # import history, newest f
 |---|---|
 | `famfin init` | Create the home and copy the example config (never overwrites). |
 | `famfin import [<file>] [--blueprint id@n]` | Import every file in the inbox, or one file. `--blueprint` skips detection. Exits 1 if any file failed. |
-| `famfin batches list` | List the imported files with blueprint, counts and warnings. |
+| `famfin batches list` | List the imported files with blueprint, record counts and number of warnings. |
 | `famfin show positions [--date YYYY-MM-DD] [--account alias]` | Show holdings: quantity, price, market value. |
 | `famfin blueprints list [--dir D]` | List the available blueprints and their status. |
 | `famfin blueprints validate [--dir D]` | Check every blueprint against the schema. Exits 1 on any error. |
@@ -149,7 +152,7 @@ uv run famfin batches list                            # import history, newest f
 - **One file failing never stops the others.** If a file's data is saved but the file cannot be
   moved to the archive, it is reported as imported with a warning to move it yourself.
 - **Privacy.** Stored and printed file names have long digit runs masked (`statement_****678.csv`).
-  The archived copy keeps its original name.
+  The archived copy keeps its original name, with `-1`, `-2` added if that name is already taken.
 
 ## Blueprints
 
@@ -182,8 +185,8 @@ Blueprints for an institution's own format belong in a private folder outside th
 - famfin stores no credentials, makes no network calls, and runs no AI during import.
 - The home, with its config, inbox, archive and database, must not be inside a git working tree.
   famfin refuses one that is.
-- Account identifiers are matched by suffix and only ever shown masked. Error messages never echo
-  values from an export.
+- Account identifiers are matched by suffix and only ever shown masked. Error messages never
+  contain account identifiers or amounts from an export.
 - XML is parsed with `defusedxml`, with DTDs forbidden.
 - Never commit real exports or the database. Only sanitized samples belong next to blueprints.
 
