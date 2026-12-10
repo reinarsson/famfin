@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from famfin.cli import home_cmds
+from famfin.cli import blueprint_cmds, home_cmds
 
 app = typer.Typer(help="famfin — local-first household finance dashboard.")
 batches_app = typer.Typer(help="Manage import batches.")
@@ -60,30 +60,6 @@ def show_positions(
     raise NotImplementedError
 
 
-@blueprints_app.command(name="list")
-def blueprints_list() -> None:
-    """List all available blueprints."""
-    raise NotImplementedError
-
-
-@blueprints_app.command()
-def validate() -> None:
-    """Validate all blueprints against the schema."""
-    raise NotImplementedError
-
-
-@blueprints_app.command()
-def test(
-    blueprint_id: Annotated[str, typer.Argument(help="Blueprint id to test.")],
-    file: Annotated[
-        Path | None,
-        typer.Option("--file", "-f", help="File to parse (uses fixture sample if omitted)."),
-    ] = None,
-) -> None:
-    """Parse a sample file with a blueprint and print the canonical rows."""
-    raise NotImplementedError
-
-
 @blueprints_app.command()
 def approve(
     blueprint_id: Annotated[str, typer.Argument(help="Blueprint id to approve.")],
@@ -92,7 +68,4 @@ def approve(
     raise NotImplementedError
 
 
-@blueprints_app.command()
-def schema() -> None:
-    """Write the Blueprint JSON Schema for editor validation."""
-    raise NotImplementedError
+blueprint_cmds.register(blueprints_app)
