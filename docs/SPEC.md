@@ -1,0 +1,153 @@
+# famfin specification
+
+## Purpose
+A local-first dashboard of household finances. The owner downloads export files from banks, card
+providers, payment accounts, brokers and receipt stores; famfin imports them into one standard
+model and shows them on a local web page. Code is public; financial data never leaves the owner's
+machine, and famfin holds no credentials for any institution.
+
+Related documents: `docs/architecture.md` (diagrams and class model), `docs/blueprints.md` (the
+blueprint format), `docs/sources.md` (the source descriptor format). This file is the source of
+truth; when they disagree, this file wins and the others are updated.
+
+## Principles
+- Hexagonal architecture: pure domain, ports as Protocols, adapters at the edge.
+- Files in, standard model out. Every source is handled the same way: an export file is matched to
+  a blueprint or a standard-format parser, parsed into the canonical model, and stored.
+- Declarative where possible: the structure of a source's export lives in a versioned blueprint,
+  not in code. Code exists for file kinds (delimited text, XML) and standard formats (camt.053).
+- No AI at runtime. AI is a development tool that drafts and maintains blueprints from sanitized
+  samples; importing is deterministic and repeatable.
+- Keep raw: every imported file is archived unchanged, so history can be re-imported when a
+  blueprint improves.
+- Money is Decimal plus ISO currency. Never float. Convert currencies only at reporting time.
+- Integration tests over unit tests. Format correctness is proven by maintainer-approved golden
+  outputs, never by expectations an agent invented.
+
+## Public and private
+- `docs/` and the code are committed and public. They stay generic: no list of the institutions
+  the household uses, no account details, no household-specific roadmap.
+- `private/` is gitignored by this repo. It is its own local git repository with no remote, so it
+  is versioned but never leaves the machine. It holds:
+  - `private/docs/`: which sources are in use, one source descriptor per source, and the named
+    architecture diagrams.
+  - `private/blueprints/`: blueprints for institution-specific export formats.
+  - `private/fixtures/`: sanitized samples and approved golden outputs, per blueprint version.
+- Agents read `private/` locally; `.worktreeinclude` copies it into agent worktrees.
+- Nothing in either place contains real account numbers, IBANs, balances or transactions. Real
+  exports and the database live only in the famfin home.
+
+## Security requirements
+- S1 famfin stores no credentials. The owner logs in to each institution and downloads exports.
+- S2 Config, inbox, archive and database live in the famfin home: `FAMFIN_HOME` or
+  `platformdirs.user_data_dir("famfin", appauthor=False)`. Layout: `config/`, `inbox/`,
+  `archive/`, `data/famfin.db`. The app refuses a home inside a git working tree.
+- S3 Real exports never enter the repo tree. Only sanitized samples go to `private/fixtures/`.
+- S4 `private/` is never committed to the public repo: it is gitignored and a pre-commit check
+  rejects any path under it.
+- S5 No real identifiers in docs, logs or error messages. Account identifiers are matched by
+  suffix and shown masked (for example `****567`).
+- S6 XML is parsed with `defusedxml`.
+- S7 The web UI binds to 127.0.0.1 only.
+- S8 AI tooling sees code, blueprints and sanitized samples only, never the famfin home.
+
+## Layout
+```
+src/famfin/
+  domain/        canonical model: Money, Source, Account, Transaction, snapshots, ImportBatch
+  ports/         Protocols: FileStore, BlueprintStore, Parser, LedgerRepository, AccountResolver, FxRates
+  blueprints/    Blueprint model (pydantic), loader, interpreters: delimited, xml
+  parsers/       code parsers for standard formats: camt053
+  app/           ImportService, ParserRegistry, processors, ReportService
+  adapters/      filesystem store, SQLite repository
+  config/        famfin home resolution and guard, TOML config loader
+  cli/           typer commands
+  web/           FastAPI app (v0.3)
+private/         gitignored, local git: docs/, blueprints/, fixtures/
+```
+
+## Configuration
+- Files in `<home>/config/`: `famfin.toml` (base currency, household members, blueprint
+  directories), `banks.toml`, `cards.toml`, `investments.toml`, `other.toml` (receipts and reference
+  data). `famfin init` creates the home and copies `config.example/`; it never overwrites.
+- Each category file holds one table per source, keyed by an owner-chosen id:
+  `name`, `country`, `blueprints` (format ids this source exports in), and `[[<id>.accounts]]` with
+  `alias`, `owner` (must be in `household.members`), `currency` and `match` (the identifier suffix
+  that links rows in an export to this account).
+- `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
+  available. A typical setup points one entry at the repo's `private/blueprints/`.
+- `config.example/` contains no real sources; it shows one fictional source per category.
+
+## Canonical model
+- Money(amount: Decimal, currency: str)
+- Source(id, name, category: SourceCategory, country, blueprints)
+- SourceCategory: BANK, CARD, PAYMENT_ACCOUNT, BROKER, RECEIPTS, REFERENCE_DATA
+- Account(id, source_id, alias, owner, currency, kind)
+- Transaction(id, account_id, booking_date, value_date, amount: Money, original_amount: Money | None,
+  description, counterparty, reference, fingerprint, category_id, transfer_id, batch_id)
+- BalanceSnapshot(account_id, as_of, balance: Money, batch_id)
+- PositionSnapshot(account_id, as_of, instrument: Instrument, quantity, price: Money,
+  market_value: Money, cost_basis: Money | None, batch_id)
+- Instrument(symbol, isin | None, asset_class, currency)
+- ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts, warnings)
+- Category(id, name, parent_id), Transfer(id, outgoing, incoming), Receipt(id, file, date, total, transaction_id) (v0.4+)
+
+Identity rules:
+- A file is imported once per (file_sha256, blueprint_id, blueprint_version). Re-importing the same
+  file is a no-op that reports "already imported".
+- Transactions are deduplicated across overlapping exports by `fingerprint`
+  (account, booking date, amount, normalized description) plus an occurrence counter for genuine
+  same-day duplicates.
+- Snapshots are unique per (account, as_of, instrument) and per (account, as_of); a newer import
+  replaces them.
+
+## Blueprints
+Full format in `docs/blueprints.md`. In short:
+- One TOML file per format version: `<format-id>@<version>.toml`, validated by the `Blueprint`
+  pydantic model. `famfin blueprints schema` writes a JSON Schema for editor validation.
+- Kinds: `delimited` (CSV, TSV) and `xml`. PDF is out of scope until a source needs it.
+- A blueprint declares how to detect its files, how to read them, how to find the account, how
+  fields map to the canonical model, and validation rules.
+- Versions are immutable once approved. A changed export gets a new version; old versions stay so
+  archived files can still be re-imported.
+- Detection tries the newest version of each blueprint first. A file that matches no blueprint, or
+  fails validation, is left in the inbox with a clear message naming what did not match.
+
+## Blueprint lifecycle (AI at development time only)
+1. The owner downloads a new or changed export and runs `famfin import`; it reports no match or a
+   validation failure.
+2. The owner creates a sanitized sample (v0.1 by hand; `famfin blueprints sample` from v0.2): same
+   structure, encoding and quirks, with fictitious names, identifiers and amounts. It goes to
+   `private/fixtures/<format-id>/<version>/`.
+3. A coding agent drafts the blueprint from the sanitized sample and the source descriptor.
+4. `famfin blueprints test <id>` parses the sample and prints the canonical rows. The owner also runs
+   it against the real export in the inbox, in their own terminal, and compares with the bank's view.
+5. `famfin blueprints approve <id>` stores the canonical output of the sample as
+   `expected.json`, the golden output for regression tests.
+6. The owner commits blueprint and fixtures in the `private/` git repository and imports for real.
+
+## Import flow
+`famfin import` processes every file in `<home>/inbox/`:
+hash → skip if already imported → detect blueprint → parse → validate → in one database transaction
+save the ImportBatch, records and snapshots → run processors → move the file to
+`<home>/archive/<source>/<yyyy>/` → print a summary with counts and warnings.
+`famfin import <file> --blueprint <id>@<n>` forces a blueprint.
+
+Processors, in order (each a class behind the `Processor` port):
+deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match receipts (v0.5).
+
+## CLI (v0.1)
+- famfin init
+- famfin import [<file>] [--blueprint <id>@<n>]
+- famfin batches list
+- famfin show positions [--date YYYY-MM-DD] [--account <alias>]
+- famfin blueprints list | validate | test <id> [--file <path>] | approve <id> | schema
+
+## Roadmap
+- v0.1 import engine, blueprint model and interpreters (delimited, xml), SQLite, first broker
+  source: end-of-day positions from an XML activity report
+- v0.2 bank and card sources from CSV exports: transactions, balances, deduplication; sanitizer tool
+- v0.3 local web UI: positions, net worth, transactions
+- v0.4 transfer matching, rule-based categories, FX rates from downloaded files, multi-currency reports
+- v0.5 receipts from a synced folder, house-expense views, further sources
+- Later, optional: automated downloaders that only drop files into the inbox

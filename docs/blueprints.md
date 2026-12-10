@@ -1,0 +1,178 @@
+# Blueprints
+
+A blueprint tells famfin how to read one export format, in one version. It is data, not code:
+famfin has one interpreter per file kind (`delimited`, `xml`) that applies any blueprint. When an
+institution changes its export, you add a new blueprint version; no code changes.
+
+Blueprints for standard formats can ship with famfin. Blueprints for an institution's own format
+live in `private/blueprints/`, which is gitignored and versioned in the local `private/` git
+repository. The examples below are fictional.
+
+## Files and versions
+
+- File name: `<format-id>@<version>.toml`, for example `bank-a-csv@2.toml`.
+- `format-id` is lowercase with hyphens; `version` is an integer starting at 1.
+- An approved version is never edited. A changed export gets the next version; earlier versions
+  stay, so archived files still re-import exactly as before.
+- Each version has fixtures in `private/fixtures/<format-id>/<version>/`: `sample.<ext>` (sanitized)
+  and `expected.json` (the approved canonical output).
+- Detection tries the newest version first and records the version used on the ImportBatch.
+
+## Sections
+
+| Section | Purpose |
+|---|---|
+| `[blueprint]` | Identity: `id`, `version`, `kind`, `source` (source id, omitted for standard formats), `produces`, `description`, `status` (`draft` or `approved`) |
+| `[detect]` | How to recognise the file: `filename_glob`, `encoding`, and for delimited files `header_contains`; for XML `root_element` and optional `required_paths` |
+| `[read]` | Delimited only: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where` |
+| `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account |
+| `[transactions]`, `[balances]`, `[positions]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "BASE_SUMMARY" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
+| `[validate]` | Checks that make silent misreads loud: `min_rows`, `required_fields`, `balance_continuity`, `currencies` |
+
+### Field mappings
+
+Each canonical field maps to exactly one of:
+
+| Mapping | Meaning |
+|---|---|
+| `{ column = "Name" }` | Delimited: value of that column |
+| `{ attribute = "name" }` | XML: attribute of the record element |
+| `{ path = "Child/Text" }` | XML: text of a child element, relative to the record |
+| `{ value = "CHF" }` | A constant |
+| `{ debit_column = "A", credit_column = "B" }` | Amount split over two columns; debit becomes negative |
+| `{ column = "Amount", sign = "invert" }` | Signed amount with the opposite sign convention |
+
+Optional keys on any mapping: `optional = true`, `date_format`, `strip`, `default`,
+`replace = { "from" = "to" }`.
+
+Canonical fields per record type (see `docs/SPEC.md`, canonical model):
+- transactions: `booking_date`, `value_date`, `amount`, `currency`, `original_amount`,
+  `original_currency`, `description`, `counterparty`, `reference`
+- balances: `as_of`, `balance`, `currency`
+- positions: `as_of`, `symbol`, `isin`, `asset_class`, `currency`, `quantity`, `price`,
+  `market_value`, `cost_basis`
+
+## Example: delimited export (fictional bank)
+
+A semicolon-separated export, Latin-1, Swiss number format, debit and credit in separate columns,
+with a running balance.
+
+```toml
+[blueprint]
+id = "example-bank-csv"
+version = 1
+kind = "delimited"
+source = "example-bank"
+produces = ["transactions", "balances"]
+description = "Example Bank account statement export, CSV"
+status = "approved"
+
+[detect]
+filename_glob = "*.csv"
+encoding = "latin-1"
+header_contains = ["Date", "Text", "Debit", "Credit", "Balance"]
+
+[read]
+delimiter = ";"
+quotechar = '"'
+header_row = 1
+decimal_separator = "."
+thousands_separator = "'"
+date_format = "%d.%m.%Y"
+skip_rows_where = { column = "Date", is_empty = true }
+
+[account]
+column = "Account"
+
+[transactions.fields]
+booking_date = { column = "Date" }
+value_date   = { column = "Value date", optional = true }
+amount       = { debit_column = "Debit", credit_column = "Credit" }
+currency     = { value = "CHF" }
+description  = { column = "Text", strip = true }
+reference    = { column = "Reference", optional = true }
+
+[balances]
+take = "last_row_per_day"
+
+[balances.fields]
+as_of    = { column = "Date" }
+balance  = { column = "Balance" }
+currency = { value = "CHF" }
+
+[validate]
+min_rows = 1
+required_fields = ["booking_date", "amount", "description"]
+balance_continuity = true
+```
+
+## Example: XML report (fictional broker)
+
+One statement element per account; positions are child records with attributes.
+
+```toml
+[blueprint]
+id = "example-broker-xml"
+version = 1
+kind = "xml"
+source = "example-broker"
+produces = ["positions", "balances"]
+description = "Example Broker daily activity report, XML"
+status = "approved"
+
+[detect]
+filename_glob = "*.xml"
+encoding = "utf-8"
+root_element = "Report"
+required_paths = ["Statements/Statement"]
+
+[account]
+container = "Statements/Statement"
+attribute = "accountId"
+
+[positions]
+container = "Statements/Statement"
+records = "Positions/Position"
+
+[positions.container_fields]
+as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+
+[positions.fields]
+symbol       = { attribute = "symbol" }
+isin         = { attribute = "isin", optional = true }
+asset_class  = { attribute = "assetCategory" }
+currency     = { attribute = "currency" }
+quantity     = { attribute = "position" }
+price        = { attribute = "markPrice" }
+market_value = { attribute = "positionValue" }
+cost_basis   = { attribute = "costBasisMoney", optional = true }
+
+[balances]
+container = "Statements/Statement"
+records = "Cash/CashLine"
+
+[balances.container_fields]
+as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+
+[balances.fields]
+currency = { attribute = "currency" }
+balance  = { attribute = "endingCash" }
+
+[validate]
+min_rows = 1
+required_fields = ["symbol", "quantity", "market_value"]
+```
+
+## Working with an agent
+
+1. Put a sanitized sample in `private/fixtures/<format-id>/<version>/`. Keep structure, encoding,
+   separators and quirks; replace names, identifiers and amounts. Never give an agent a real export.
+2. Ask the agent to draft `private/blueprints/<format-id>@<version>.toml` from the sample and the
+   source descriptor in `private/docs/sources/`, with `status = "draft"`.
+3. `famfin blueprints validate` checks it against the schema. `famfin blueprints test <id>` prints
+   the parsed canonical rows from the sample.
+4. In your own terminal, run `famfin blueprints test <id> --file <real export>` and compare totals
+   and a few rows with what the institution shows. Do not paste that output into a chat.
+5. `famfin blueprints approve <id>` sets `status = "approved"` and writes `expected.json` from the
+   sample. Commit both in the `private/` repository.
+6. When an export changes, repeat with the next version number.

@@ -1,0 +1,32 @@
+# Household-specific blueprints, fixtures and docs: a separate local git repository. Never commit.
+private/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Secrets and config
+.env
+.env.*
+*.pem
+*.key
+
+# famfin home data (never in repo)
+*.db
+*.sqlite*
+inbox/
+archive/
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
+.claude/agent-memory-local/

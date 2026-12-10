@@ -1,0 +1,2 @@
+# Copy the gitignored private folder into agent worktrees so agents can read descriptors and blueprints.
+private/
