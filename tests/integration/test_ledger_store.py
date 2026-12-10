@@ -8,83 +8,18 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from ledger_helpers import ACCOUNT, bal, batch, pos, stored_fingerprints, txn
 from typer.testing import CliRunner
 
 from famfin.adapters.filestore import FilesystemStore
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
 from famfin.cli.main import app
 from famfin.domain.model import (
-    Account,
     AssetClass,
-    BalanceSnapshot,
-    ImportBatch,
     Instrument,
-    PositionSnapshot,
-    Transaction,
 )
 from famfin.domain.money import Money
 from famfin.ports import LedgerError
-
-ACCOUNT = Account("demo-main", "demo", "Main", "ann", "CHF", "bank")
-DAY = date(2025, 1, 31)
-
-
-def batch(n: int = 1, sha: str = "a" * 64, version: int = 1) -> ImportBatch:
-    return ImportBatch(
-        id=f"b{n}",
-        file_sha256=sha,
-        file_name=f"file{n}.csv",
-        blueprint_id="demo-csv",
-        blueprint_version=version,
-        imported_at=datetime(2025, 2, n, 12, 0, tzinfo=UTC),
-        counts={"positions": 1},
-        warnings=("careful",),
-    )
-
-
-def txn(fp: str, batch_id: str = "b1", amount: str = "-12.30") -> Transaction:
-    return Transaction(
-        id=f"t-{fp}",
-        account_id=ACCOUNT.id,
-        booking_date=DAY,
-        value_date=DAY,
-        amount=Money(Decimal(amount), "CHF"),
-        original_amount=Money(Decimal("10.1"), "EUR"),
-        description="Coffee",
-        counterparty=None,
-        reference=None,
-        fingerprint=fp,
-        category_id=None,
-        transfer_id=None,
-        batch_id=batch_id,
-    )
-
-
-def pos(qty: str, batch_id: str = "b1", day: date = DAY, symbol: str = "ABC") -> PositionSnapshot:
-    return PositionSnapshot(
-        account_id=ACCOUNT.id,
-        as_of=day,
-        instrument=Instrument(symbol, "XX0000000000", AssetClass.STOCK, "USD"),
-        quantity=Decimal(qty),
-        price=Money(Decimal("1.123456789"), "USD"),
-        market_value=Money(Decimal("5.5"), "USD"),
-        cost_basis=Money(Decimal("4"), "USD"),
-        batch_id=batch_id,
-    )
-
-
-def bal(amount: str, batch_id: str = "b1") -> BalanceSnapshot:
-    return BalanceSnapshot(ACCOUNT.id, DAY, Money(Decimal(amount), "CHF"), batch_id)
-
-
-@pytest.fixture
-def db(tmp_path: Path) -> Path:
-    return tmp_path / "data" / "famfin.db"
-
-
-@pytest.fixture
-def repo(db: Path) -> SqliteLedgerRepository:
-    return SqliteLedgerRepository(db)
 
 
 def test_schema_version_and_reopen(tmp_path: Path) -> None:
@@ -122,7 +57,7 @@ def test_decimal_round_trip_exact(repo: SqliteLedgerRepository, db: Path) -> Non
     assert p.price.amount == Decimal("1.123456789")
     assert p.cost_basis == Money(Decimal("4"), "USD")
     assert p.instrument == Instrument("ABC", "XX0000000000", AssetClass.STOCK, "USD")
-    assert repo.existing_fingerprints(ACCOUNT.id) == {"f1"}
+    assert stored_fingerprints(db) == {"f1"}
     assert repo.accounts() == [ACCOUNT]
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT amount FROM transactions").fetchone()[0] == "-12.30"
@@ -134,11 +69,10 @@ def test_null_cost_basis(repo: SqliteLedgerRepository) -> None:
     assert repo.get_positions()[0].cost_basis is None
 
 
-def test_transactions_deduplicated_by_fingerprint(repo: SqliteLedgerRepository) -> None:
+def test_transactions_deduplicated_by_fingerprint(repo: SqliteLedgerRepository, db: Path) -> None:
     repo.save_batch(batch(1), [txn("f1"), txn("f2")], [], [], [ACCOUNT])
     repo.save_batch(batch(2, sha="c" * 64), [txn("f2", "b2"), txn("f3", "b2")], [], [], [ACCOUNT])
-    assert repo.existing_fingerprints(ACCOUNT.id) == {"f1", "f2", "f3"}
-    assert repo.existing_fingerprints("unknown") == set()
+    assert stored_fingerprints(db) == {"f1", "f2", "f3"}
 
 
 def test_position_snapshot_replaced_by_newer_batch(repo: SqliteLedgerRepository) -> None:
@@ -223,13 +157,13 @@ def test_get_positions_latest_and_filters(repo: SqliteLedgerRepository) -> None:
     assert repo.get_positions(as_of=date(2000, 1, 1)) == []
 
 
-def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository) -> None:
+def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository, db: Path) -> None:
     broken = replace(pos("1"), account_id="not-an-account")
     with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [txn("f1")], [bal("1")], [broken], [ACCOUNT])
     assert repo.list_batches() == []
     assert repo.accounts() == []
-    assert repo.existing_fingerprints(ACCOUNT.id) == set()
+    assert stored_fingerprints(db) == set()
     assert not repo.batch_exists("a" * 64, "demo-csv", 1)
 
 

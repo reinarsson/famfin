@@ -101,11 +101,28 @@ Identity rules:
   file is a no-op that reports "already imported".
 - Transactions are deduplicated across overlapping exports by `fingerprint`
   (account, booking date, amount and currency, normalized description) plus an occurrence counter for genuine
-  same-day duplicates.
+  same-day duplicates within one file. Deduplication applies to transactions only. The
+  Deduplicator only assigns fingerprints and ids; the ledger inserts with
+  `ON CONFLICT (fingerprint) DO NOTHING` and the inserted and skipped counts come from the
+  database. The batch stores the inserted count and reports skipped rows as a warning.
 - Snapshots are unique per (account, as_of, instrument including ISIN) for positions and per
   (account, as_of, currency) for balances (brokers report cash per currency). A newer import
   replaces the whole snapshot of every (account, as_of) it contains (last writer wins): rows of
-  that snapshot missing from the newer import are removed.
+  that snapshot missing from the newer import are removed. Snapshots are replaced, never
+  deduplicated.
+
+## Storage
+- SQLite through SQLAlchemy Core (no ORM). All tables are `Table` objects on one `MetaData` in
+  `adapters/sqlite_schema.py`; queries are composed with `select().where()`, never built as strings.
+- Money amounts and quantities use the `DecimalText` type: TEXT in SQLite, `Decimal` in Python,
+  exact round trip, float rejected. Never `Numeric` or `Float`.
+- `PRAGMA user_version` holds the schema version (1) and `PRAGMA foreign_keys=ON` is set on every
+  connection. A database with a newer version is refused.
+- SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
+  versions are refused with a clear error.
+- `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
+  are updated to what was actually inserted, and each (account, as_of) snapshot present is
+  deleted and re-inserted. Database errors surface as `LedgerError`.
 
 ## Blueprints
 Full format in `docs/blueprints.md`. In short:
