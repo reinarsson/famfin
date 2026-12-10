@@ -518,3 +518,39 @@ def test_show_positions_uses_latest_snapshot_on_or_before_date(home: Path) -> No
     assert "2024-04-02" in out and "2024-03-29" not in out
     code, out = run("show", "positions", "--date", "2024-03-01")
     assert "No positions found" in out
+
+
+def _one_account_report(*positions: str) -> str:
+    return (
+        "<Report><Statements>"
+        '<Statement accountId="U1234567" toDate="20240329"><Positions>'
+        + "".join(positions)
+        + '</Positions><Cash><CashLine currency="USD" endingCash="1"/></Cash>'
+        "</Statement></Statements></Report>"
+    )
+
+
+def test_snapshot_reimport_drops_removed_positions(home: Path) -> None:
+    abc = (
+        '<Position symbol="ABC" assetCategory="STK" currency="USD"'
+        ' position="10" markPrice="12.5" positionValue="125"/>'
+    )
+    xyz = (
+        '<Position symbol="XYZ" assetCategory="STK" currency="USD"'
+        ' position="2" markPrice="50" positionValue="100"/>'
+    )
+    write(home / "inbox", "first.xml", _one_account_report(abc, xyz))
+    code, out = run("import")
+    assert code == 0 and "positions=2" in out
+    code, out = run("show", "positions")
+    assert "ABC" in out and "XYZ" in out
+
+    write(home / "inbox", "second.xml", _one_account_report(abc))
+    code, out = run("import")
+    assert code == 0 and "positions=1" in out
+
+    code, out = run("show", "positions", "--date", "2024-03-29")
+    assert "ABC" in out and "XYZ" not in out
+    stored = repo(home).get_positions()
+    assert [p.instrument.symbol for p in stored] == ["ABC"]
+    assert len(repo(home).list_batches()) == 2
