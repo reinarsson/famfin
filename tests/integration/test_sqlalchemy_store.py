@@ -205,3 +205,12 @@ def test_ledger_errors_carry_no_values(repo: SqliteLedgerRepository) -> None:
     assert caught.value.__suppress_context__
     assert secret not in str(caught.value)
     assert "-12.30" not in str(caught.value)
+
+
+def test_old_sqlite_is_refused_with_a_clear_error(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 31, 1))
+    monkeypatch.setattr(sqlite3, "sqlite_version", "3.31.1")
+    with pytest.raises(LedgerError, match=r"SQLite 3\.35 or newer is required.*3\.31\.1"):
+        SqliteLedgerRepository(db)

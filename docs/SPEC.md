@@ -118,6 +118,8 @@ Identity rules:
   exact round trip, float rejected. Never `Numeric` or `Float`.
 - `PRAGMA user_version` holds the schema version (1) and `PRAGMA foreign_keys=ON` is set on every
   connection. A database with a newer version is refused.
+- SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
+  versions are refused with a clear error.
 - `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
   are updated to what was actually inserted, and each (account, as_of) snapshot present is
   deleted and re-inserted. Database errors surface as `LedgerError`.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -43,6 +44,9 @@ from famfin.ports import LedgerError, SaveResult, skipped_warning
 __all__ = ["SCHEMA_VERSION", "SqliteLedgerRepository"]
 
 
+MIN_SQLITE_VERSION = (3, 35, 0)  # INSERT ... RETURNING
+
+
 def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None:
     if amount is None or currency is None:
         return None
@@ -79,8 +83,14 @@ class SqliteLedgerRepository:
 
         Raises:
             RuntimeError: If the database has a newer schema version than supported.
-            LedgerError: On a database error while opening.
+            LedgerError: If SQLite is too old, or on a database error while opening.
         """
+        if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+            needed = ".".join(map(str, MIN_SQLITE_VERSION[:2]))
+            raise LedgerError(
+                f"SQLite {needed} or newer is required; this Python uses SQLite "
+                f"{sqlite3.sqlite_version}"
+            )
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._engine: Engine = create_engine(
             URL.create("sqlite", database=str(db_path)), poolclass=NullPool
