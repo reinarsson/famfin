@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from pathlib import Path
 
@@ -10,17 +9,24 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
-from famfin.app.account_resolver import ConfigAccountResolver
+from famfin.app.approval import ApprovalService
 from famfin.app.import_service import ImportOutcome, ImportService
+from famfin.app.registry import ParserRegistry
 from famfin.app.reports import ReportService
-from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.xml import XmlParser
-from famfin.cli.blueprint_cmds import DirOption, _loader, _resolve, sample_for
+from famfin.cli.blueprint_cmds import (
+    DirOption,
+    load_blueprints,
+    resolve_blueprint,
+    sample_for,
+)
 from famfin.cli.home_cmds import cli_errors, open_home
+from famfin.ports import Parser
 
-_STATUS_LINE = re.compile(r'^(status\s*=\s*)"draft"', re.MULTILINE)
+_PARSERS: list[Parser] = [DelimitedParser(), XmlParser()]
 
 
 def _describe(outcome: ImportOutcome) -> str:
@@ -29,6 +35,8 @@ def _describe(outcome: ImportOutcome) -> str:
         line = f"imported {outcome.file_name}: {counts}"
         for warning in outcome.batch.warnings:
             line += f"\n  warning: {warning}"
+        if outcome.reason:
+            line += f"\n  warning: {outcome.reason}"
         return line
     if outcome.status == "already_imported":
         return f"already imported {outcome.file_name}: {outcome.reason}"
@@ -47,11 +55,11 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
     with cli_errors():
         home = open_home()
         config = home.config()
-        loader = _loader(None)
+        loader = load_blueprints(None)
         service = ImportService(
             FilesystemStore(home.root),
             loader,
-            [DelimitedParser(), XmlParser()],
+            _PARSERS,
             home.repo(),
             ConfigAccountResolver(config),
         )
@@ -60,7 +68,7 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
                 raise FileNotFoundError("the file to import does not exist")
             outcomes = [service.import_file(file, blueprint)]
         else:
-            outcomes = service.import_inbox()
+            outcomes = service.import_inbox(blueprint)
     if not outcomes:
         typer.echo("Nothing to import: the inbox is empty.")
     for outcome in outcomes:
@@ -119,30 +127,11 @@ def approve_blueprint(
         fixtures: Fixtures root override.
         dir_: Extra blueprint directories.
     """
-    loader = _loader(dir_)
-    bp = _resolve(loader, blueprint_id)
-    ref = f"{bp.id}@{bp.version}"
-    if bp.status == "approved":
-        typer.echo(f"{ref} is already approved.", err=True)
-        raise typer.Exit(1)
-    sample = sample_for(loader, bp, fixtures)
-    expected = sample.parent / "expected.json"
-    if expected.exists():
-        typer.echo(f"{expected.name} already exists next to the sample; refusing.", err=True)
-        raise typer.Exit(1)
-    toml_path = loader.path_of(bp.id, bp.version)
-    text = toml_path.read_bytes().decode("utf-8")
-    new_text, changed = _STATUS_LINE.subn(r'\1"approved"', text, count=1)
-    if not changed:
-        typer.echo(f'{toml_path.name}: no `status = "draft"` line to change.', err=True)
-        raise typer.Exit(1)
-    parser = DelimitedParser() if bp.kind == "delimited" else XmlParser()
-    try:
-        result = parser.parse(sample, bp)
-    except ValueError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(1) from None
-    expected.write_text(to_json(result), encoding="utf-8", newline="\n")
-    toml_path.write_bytes(new_text.encode("utf-8"))
-    typer.echo(f"Approved {ref}: wrote {expected} and set status = approved.")
+    with cli_errors():
+        loader = load_blueprints(dir_)
+        bp = resolve_blueprint(loader, blueprint_id)
+        sample = sample_for(loader, bp, fixtures)
+        service = ApprovalService(ParserRegistry(_PARSERS))
+        expected = service.approve(bp, loader.path_of(bp.id, bp.version), sample)
+    typer.echo(f"Approved {bp.id}@{bp.version}: wrote {expected} and set status = approved.")
     typer.echo("Commit the blueprint and fixtures in the private repository.")

@@ -23,6 +23,7 @@ from famfin.domain.model import (
     Transaction,
 )
 from famfin.domain.money import Money
+from famfin.ports import LedgerError
 
 ACCOUNT = Account("demo-main", "demo", "Main", "ann", "CHF", "bank")
 DAY = date(2025, 1, 31)
@@ -104,7 +105,7 @@ def test_batch_identity_and_listing(repo: SqliteLedgerRepository) -> None:
     assert repo.batch_exists("a" * 64, "demo-csv", 1)
     assert not repo.batch_exists("a" * 64, "demo-csv", 2)
     assert not repo.batch_exists("b" * 64, "demo-csv", 1)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(LedgerError):
         repo.save_batch(replace(batch(2), id="other"), [], [], [], [ACCOUNT])
     repo.save_batch(batch(3, sha="c" * 64), [], [], [], [ACCOUNT])
     listed = repo.list_batches()
@@ -169,7 +170,7 @@ def test_same_symbol_different_isin_are_distinct(repo: SqliteLedgerRepository) -
 
 def test_other_constraint_errors_are_not_swallowed(repo: SqliteLedgerRepository) -> None:
     clash = replace(txn("f2"), fingerprint="f2", id="t-f1")  # same primary key as f1
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [txn("f1"), clash], [], [], [ACCOUNT])
     assert repo.list_batches() == []
 
@@ -224,7 +225,7 @@ def test_get_positions_latest_and_filters(repo: SqliteLedgerRepository) -> None:
 
 def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository) -> None:
     broken = replace(pos("1"), account_id="not-an-account")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [txn("f1")], [bal("1")], [broken], [ACCOUNT])
     assert repo.list_batches() == []
     assert repo.accounts() == []

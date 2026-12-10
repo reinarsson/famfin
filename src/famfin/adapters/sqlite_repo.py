@@ -19,6 +19,7 @@ from famfin.domain.model import (
     Transaction,
 )
 from famfin.domain.money import Money
+from famfin.ports import LedgerError
 
 SCHEMA_VERSION = 1
 
@@ -150,6 +151,9 @@ class SqliteLedgerRepository:
     ) -> None:
         """Persist a complete import batch atomically (all or nothing).
 
+        Raises:
+            LedgerError: On any database error (nothing is written).
+
         Args:
             batch: The import batch record.
             transactions: Transaction rows to insert (duplicates skipped by fingerprint).
@@ -157,14 +161,17 @@ class SqliteLedgerRepository:
             positions: Position snapshots to upsert by (account_id, as_of, symbol, currency).
             accounts: Accounts referenced in this batch (upserted by id).
         """
-        with closing(self._connect()) as conn:
-            conn.execute("BEGIN")
-            try:
-                self._write_batch(conn, batch, transactions, balances, positions, accounts)
-            except BaseException:
-                conn.execute("ROLLBACK")
-                raise
-            conn.execute("COMMIT")
+        try:
+            with closing(self._connect()) as conn:
+                conn.execute("BEGIN")
+                try:
+                    self._write_batch(conn, batch, transactions, balances, positions, accounts)
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+                conn.execute("COMMIT")
+        except sqlite3.Error as exc:
+            raise LedgerError("database error while saving the batch") from exc
 
     @staticmethod
     def _write_batch(
@@ -337,7 +344,8 @@ class SqliteLedgerRepository:
         """Return position snapshots, optionally filtered.
 
         Args:
-            as_of: Restrict to this date. If None, the latest as_of per account is used.
+            as_of: Per account, the latest snapshot on or before this date. If None, the
+                latest snapshot per account.
             account_id: Restrict to this account id (all if None).
         """
         sql = (
@@ -351,7 +359,10 @@ class SqliteLedgerRepository:
                 " AND p.as_of = (SELECT MAX(as_of) FROM positions WHERE account_id = p.account_id)"
             )
         else:
-            sql += " AND p.as_of = ?"
+            sql += (
+                " AND p.as_of = (SELECT MAX(as_of) FROM positions "
+                "WHERE account_id = p.account_id AND as_of <= ?)"
+            )
             params.append(as_of.isoformat())
         if account_id is not None:
             sql += " AND p.account_id = ?"

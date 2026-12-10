@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -12,6 +13,10 @@ from famfin.domain.model import Account, BalanceSnapshot, ImportBatch, PositionS
 
 if TYPE_CHECKING:
     from famfin.blueprints.model import Blueprint
+
+
+class LedgerError(Exception):
+    """A ledger repository operation failed (for example a database error)."""
 
 
 @dataclass
@@ -138,7 +143,11 @@ class LedgerRepository(Protocol):
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[PositionSnapshot]:
-        """Return position snapshots; the latest as_of per account when *as_of* is None."""
+        """Return position snapshots.
+
+        Per account, the latest snapshot with ``as_of`` on or before *as_of*; the latest overall
+        when *as_of* is None.
+        """
         ...
 
     def accounts(self) -> list[Account]:
@@ -151,14 +160,25 @@ class LedgerRepository(Protocol):
 
 
 class AccountResolver(Protocol):
-    """Resolves a raw account identifier from an export to a configured Account."""
+    """Resolves raw account identifiers from an export to configured Accounts."""
 
-    def resolve(self, source_id: str, raw_identifier: str) -> Account | None:
-        """Return the Account whose match suffix is a suffix of *raw_identifier*, or None."""
+    def candidate_sources(self, blueprint_id: str, declared_source: str | None) -> list[str]:
+        """Return the source ids a file read with *blueprint_id* may belong to.
+
+        These are the configured sources listing the blueprint id; when *declared_source* is
+        among them, only that one.
+        """
         ...
 
-    def resolve_alias(self, source_id: str, alias: str) -> Account | None:
-        """Return the Account of *source_id* with the fixed *alias*, or None."""
+    def resolve(self, source_ids: Sequence[str], raw_identifier: str) -> Account | None:
+        """Return the single Account of *source_ids* whose match suffix ends *raw_identifier*.
+
+        None when nothing matches or several accounts match.
+        """
+        ...
+
+    def resolve_alias(self, source_ids: Sequence[str], alias: str) -> Account | None:
+        """Return the single Account of *source_ids* with the fixed *alias*, or None."""
         ...
 
 

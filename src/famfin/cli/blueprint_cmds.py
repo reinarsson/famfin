@@ -51,7 +51,8 @@ def configured_dirs(extra: list[Path] | None) -> tuple[list[Path], list[str]]:
     return dirs, problems
 
 
-def _loader(extra: list[Path] | None) -> BlueprintLoader:
+def load_blueprints(extra: list[Path] | None) -> BlueprintLoader:
+    """Load blueprints from the configured and *extra* directories, reporting problems."""
     dirs, problems = configured_dirs(extra)
     for line in problems:
         typer.echo(f"warning: {line}", err=True)
@@ -61,7 +62,7 @@ def _loader(extra: list[Path] | None) -> BlueprintLoader:
     return loader
 
 
-def _resolve(loader: BlueprintLoader, ref: str) -> Blueprint:
+def resolve_blueprint(loader: BlueprintLoader, ref: str) -> Blueprint:
     """Resolve ``id`` (newest version) or ``id@n``."""
     try:
         if "@" in ref:
@@ -79,7 +80,7 @@ def sample_for(loader: BlueprintLoader, bp: Blueprint, fixtures: Path | None) ->
     The fixtures root defaults to ``<blueprint dir>/../fixtures``.
 
     Raises:
-        typer.Exit: With code 1 when no sample exists.
+        typer.Exit: With code 1 when no sample, or more than one, exists.
     """
     root = fixtures or loader.path_of(bp.id, bp.version).parent.parent / "fixtures"
     folder = root / bp.id / str(bp.version)
@@ -87,12 +88,15 @@ def sample_for(loader: BlueprintLoader, bp: Blueprint, fixtures: Path | None) ->
     if not samples:
         typer.echo(f"No sample found: expected {folder / 'sample.*'}", err=True)
         raise typer.Exit(1)
+    if len(samples) > 1:
+        typer.echo(f"More than one sample in {folder}; keep exactly one sample.*", err=True)
+        raise typer.Exit(1)
     return samples[0]
 
 
 def blueprints_list(dir_: DirOption = None) -> None:
     """List all available blueprints."""
-    loader = _loader(dir_)
+    loader = load_blueprints(dir_)
     for bp_id, version in loader.list_blueprints():
         bp = loader.load(bp_id, version)
         typer.echo(f"{bp_id}@{version}  {bp.kind}  {bp.status}  {bp.blueprint.source or '-'}")
@@ -137,8 +141,8 @@ def blueprints_test(
     dir_: DirOption = None,
 ) -> None:
     """Parse a sample file with a blueprint and print the canonical rows."""
-    loader = _loader(dir_)
-    bp = _resolve(loader, blueprint_id)
+    loader = load_blueprints(dir_)
+    bp = resolve_blueprint(loader, blueprint_id)
     if file is None:
         file = sample_for(loader, bp, fixtures)
     if not file.is_file():

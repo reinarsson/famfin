@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -12,19 +13,22 @@ import pytest
 from bp_samples import write
 from typer.testing import CliRunner
 
+from famfin.adapters.config_accounts import ConfigAccountResolver
+from famfin.adapters.filestore import FilesystemStore
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
-from famfin.app.account_resolver import ConfigAccountResolver
 from famfin.app.registry import ParserRegistry
 from famfin.app.reports import ReportService
 from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
+from famfin.blueprints.model import Blueprint
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.main import app
 from famfin.config.loader import FamfinConfig
 from famfin.domain.fingerprint import fingerprint, normalize_description
 from famfin.domain.masking import mask_file_name
 from famfin.domain.money import Money
+from famfin.ports import ParseResult
 
 runner = CliRunner()
 
@@ -184,11 +188,12 @@ def test_ambiguous_account_is_unresolved(home: Path) -> None:
     )
     (home / "config" / "banks.toml").write_text(both, encoding="utf-8")
     resolver = ConfigAccountResolver(FamfinConfig(home))
-    assert resolver.resolve("example-bank", "FAKE-0123") is None
-    assert resolver.resolve("example-bank", "FAKE-9123") is not None
-    assert resolver.resolve("example-bank", "zzz") is None
-    assert resolver.resolve_alias("example-bank", "Main") is not None
-    assert resolver.resolve_alias("example-bank", "Missing") is None
+    src = ["example-bank"]
+    assert resolver.resolve(src, "FAKE-0123") is None
+    assert resolver.resolve(src, "FAKE-9123") is not None
+    assert resolver.resolve(src, "zzz") is None
+    assert resolver.resolve_alias(src, "Main") is not None
+    assert resolver.resolve_alias(src, "Missing") is None
 
 
 def test_forced_blueprint(home: Path) -> None:
@@ -279,9 +284,13 @@ def test_fingerprint_is_stable_and_normalized() -> None:
     assert normalize_description(" A \t B ") == "a b"
 
 
-def test_registry_raises_without_parser(bdir: Path, bank_bp: Path) -> None:
+def test_registry_selects_parser_by_kind(bdir: Path, bank_bp: Path) -> None:
     bp = BlueprintLoader([bdir]).newest("example-bank-csv")
     assert isinstance(ParserRegistry([DelimitedParser(), XmlParser()]).get(bp), DelimitedParser)
+
+
+def test_registry_raises_without_parser(bdir: Path, bank_bp: Path) -> None:
+    bp = BlueprintLoader([bdir]).newest("example-bank-csv")
     with pytest.raises(KeyError):
         ParserRegistry([XmlParser()]).get(bp)
 
@@ -330,6 +339,10 @@ def test_approve_writes_expected_and_flips_status(approve_setup: tuple[Path, Pat
     parsed = DelimitedParser().parse(sample_dir / "sample.csv", bp)
     assert expected == json.loads(to_json(parsed))
     assert bp.status == "approved"
+    assert expected["accounts"] == [{"key": "acct-1", "identifier": "****123"}]
+    salary = next(t for t in expected["transactions"] if t["description"] == "Salary")
+    assert salary["amount"] == "3000.00" and salary["booking_date"] == "2024-03-04"
+    assert salary["currency"] == "CHF"
     code, out = run("blueprints", "approve", "example-bank-csv", "--dir", str(bdir))
     assert code == 1 and "already approved" in out
 
@@ -353,3 +366,155 @@ def test_approve_without_sample_or_with_bad_sample(approve_setup: tuple[Path, Pa
         "blueprints", "approve", "example-bank-csv", "--dir", str(bdir), "--fixtures", str(bdir)
     )
     assert code == 1 and "No sample found" in out
+
+
+def test_approve_rolls_back_expected_when_status_flip_fails(
+    approve_setup: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bdir, sample_dir = approve_setup
+    real_replace = os.replace
+    calls: list[str] = []
+
+    def flaky(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        calls.append(str(dst))
+        if str(dst).endswith(".toml"):
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr("famfin.app.approval.os.replace", flaky)
+    code, out = run("blueprints", "approve", "example-bank-csv", "--dir", str(bdir))
+    assert code == 1 and "nothing was approved" in out
+    assert calls[0].endswith("expected.json")
+    assert not (sample_dir / "expected.json").exists()
+    assert sorted(p.name for p in sample_dir.iterdir()) == ["sample.csv"]
+    assert sorted(p.name for p in bdir.iterdir()) == ["example-bank-csv@1.toml"]
+    assert 'status = "draft"' in (bdir / "example-bank-csv@1.toml").read_text(encoding="utf-8")
+
+
+def test_approve_refuses_more_than_one_sample(approve_setup: tuple[Path, Path]) -> None:
+    bdir, sample_dir = approve_setup
+    write(sample_dir, "sample.txt", "x")
+    code, out = run("blueprints", "approve", "example-bank-csv", "--dir", str(bdir))
+    assert code == 1 and "More than one sample" in out
+    assert not (sample_dir / "expected.json").exists()
+
+
+def test_archive_failure_after_save_is_imported_with_warning(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(self: FilesystemStore, path: Path, source_id: str, year: int) -> Path:
+        raise OSError("locked")
+
+    monkeypatch.setattr(FilesystemStore, "archive", broken)
+    write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
+    code, out = run("import")
+    assert code == 0, out
+    assert "imported report.xml" in out and "could not be moved to the archive" in out
+    assert len(repo(home).list_batches()) == 1
+    assert (home / "inbox" / "report.xml").is_file()
+
+
+def test_forced_blueprint_applies_to_whole_inbox(home: Path) -> None:
+    write(home / "inbox", "a.dat", bp_samples.BROKER_XML)
+    write(home / "inbox", "b.dat", bp_samples.BROKER_XML.replace("20240329", "20240330"))
+    code, out = run("import", "--blueprint", "example-broker-xml@1")
+    assert code == 0, out
+    assert "imported a.dat" in out and "imported b.dat" in out
+
+
+def test_source_comes_from_config_listing_the_blueprint(home: Path) -> None:
+    renamed = INVEST_TOML.replace("[example-broker", "[renamed-broker")
+    (home / "config" / "investments.toml").write_text(renamed, encoding="utf-8")
+    write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
+    code, out = run("import")
+    assert code == 0, out
+    assert (home / "archive" / "renamed-broker" / "2024" / "report.xml").is_file()
+
+
+def test_declared_source_is_preferred_among_candidates(home: Path) -> None:
+    other = (
+        INVEST_TOML.replace("[example-broker", "[twin-broker")
+        .replace("Example Broker", "Twin Broker")
+        .replace("Broker A", "Twin A")
+        .replace("Broker B", "Twin B")
+    )
+    investments = home / "config" / "investments.toml"
+    investments.write_text(INVEST_TOML + "\n" + other, encoding="utf-8")
+    write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
+    code, out = run("import")
+    assert code == 0, out
+    assert (home / "archive" / "example-broker" / "2024" / "report.xml").is_file()
+    # Without the declared source in config, both candidates match: ambiguous.
+    both = INVEST_TOML.replace("[example-broker", "[one-broker") + "\n" + other
+    investments.write_text(both, encoding="utf-8")
+    write(home / "inbox", "again.xml", bp_samples.BROKER_XML.replace("20240329", "20240330"))
+    code, out = run("import")
+    assert code == 1
+    assert "matches no single configured account" in out and "U1234567" not in out
+
+
+def test_blueprint_not_listed_by_any_source_fails(home: Path) -> None:
+    (home / "config" / "investments.toml").write_text(
+        INVEST_TOML.replace('["example-broker-xml"]', "[]"), encoding="utf-8"
+    )
+    write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
+    code, out = run("import")
+    assert code == 1 and "no configured source lists blueprint example-broker-xml" in out
+
+
+def test_duplicate_position_rows_fail_the_file(home: Path) -> None:
+    line = (
+        '<Position symbol="ABC" assetCategory="STK" currency="USD"'
+        ' position="1" markPrice="2" positionValue="2"/>'
+    )
+    xml = bp_samples.BROKER_XML.replace("<Positions>", "<Positions>" + line + line, 1)
+    write(home / "inbox", "dup.xml", xml)
+    code, out = run("import")
+    assert code == 1
+    assert "duplicate position rows for ABC (USD) as of 2024-03-29" in out
+    assert "U1234567" not in out
+    assert (home / "inbox" / "dup.xml").is_file()
+    assert repo(home).list_batches() == []
+
+
+def test_duplicate_balance_rows_fail_the_file(home: Path) -> None:
+    cash = '<CashLine currency="USD" endingCash="5"/>'
+    xml = bp_samples.BROKER_XML.replace("<Cash>", "<Cash>" + cash, 1)
+    write(home / "inbox", "dup.xml", xml)
+    code, out = run("import")
+    assert code == 1
+    assert "duplicate balance rows in USD as of 2024-03-29" in out
+
+
+def test_unexpected_error_is_isolated_per_file(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = XmlParser.parse
+    state = {"n": 0}
+
+    def flaky(self: XmlParser, path: Path, blueprint: Blueprint) -> ParseResult:
+        state["n"] += 1
+        if state["n"] == 1:
+            raise RuntimeError("secret 123456 value")
+        return real(self, path, blueprint)
+
+    monkeypatch.setattr(XmlParser, "parse", flaky)
+    write(home / "inbox", "a.xml", bp_samples.BROKER_XML)
+    write(home / "inbox", "b.xml", bp_samples.BROKER_XML.replace("20240329", "20240330"))
+    code, out = run("import")
+    assert code == 1
+    assert "failed a.xml: unexpected error (RuntimeError)" in out
+    assert "secret" not in out and "imported b.xml" in out
+    assert (home / "inbox" / "a.xml").is_file()
+
+
+def test_show_positions_uses_latest_snapshot_on_or_before_date(home: Path) -> None:
+    friday = bp_samples.BROKER_XML
+    next_week = bp_samples.BROKER_XML.replace("20240329", "20240402")
+    write(home / "inbox", "fri.xml", friday)
+    write(home / "inbox", "tue.xml", next_week)
+    assert run("import")[0] == 0
+    code, out = run("show", "positions", "--date", "2024-03-31")  # a Sunday
+    assert code == 0 and "2024-03-29" in out and "2024-04-02" not in out
+    code, out = run("show", "positions", "--date", "2024-04-02")
+    assert "2024-04-02" in out and "2024-03-29" not in out
+    code, out = run("show", "positions", "--date", "2024-03-01")
+    assert "No positions found" in out
