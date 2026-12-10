@@ -2,6 +2,7 @@
 # [example-payment]
 # name = "Example Payment Account"
 # country = "GB"
+# category = "payment_account"   # or "receipts"; default "reference_data"
 # blueprints = ["example-payment-csv"]
 #
 # [[example-payment.accounts]]

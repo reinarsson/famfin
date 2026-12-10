@@ -116,7 +116,15 @@ class LedgerRepository(Protocol):
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[PositionSnapshot]:
-        """Return position snapshots, optionally filtered by date and account."""
+        """Return position snapshots; the latest as_of per account when *as_of* is None."""
+        ...
+
+    def accounts(self) -> list[Account]:
+        """Return all accounts stored so far."""
+        ...
+
+    def existing_fingerprints(self, account_id: str) -> set[str]:
+        """Return the fingerprints of all stored transactions of *account_id*."""
         ...
 
 

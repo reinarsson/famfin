@@ -73,7 +73,11 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - Each category file holds one table per source, keyed by an owner-chosen id:
   `name`, `country`, `blueprints` (format ids this source exports in), and `[[<id>.accounts]]` with
   `alias`, `owner` (must be in `household.members`), `currency` and `match` (the identifier suffix
-  that links rows in an export to this account).
+  that links rows in an export to this account). An account may set `kind` (free text; defaults
+  by category). The account id is `<source id>-<alias slug>` and must be unique across all sources.
+- `famfin.toml` also holds `schema_version` (currently 1). In `other.toml` a source may set
+  `category` to `receipts`, `reference_data` (default) or `payment_account`; the other files take
+  their category from the file name (banks, cards, investments = broker).
 - `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
   available. A typical setup points one entry at the repo's `private/blueprints/`.
 - `config.example/` contains no real sources; it shows one fictional source per category.
@@ -98,8 +102,10 @@ Identity rules:
 - Transactions are deduplicated across overlapping exports by `fingerprint`
   (account, booking date, amount, normalized description) plus an occurrence counter for genuine
   same-day duplicates.
-- Snapshots are unique per (account, as_of, instrument) and per (account, as_of); a newer import
-  replaces them.
+- Snapshots are unique per (account, as_of, instrument including ISIN) for positions and per
+  (account, as_of, currency) for balances (brokers report cash per currency). A newer import
+  replaces the whole snapshot of every (account, as_of) it contains (last writer wins): rows of
+  that snapshot missing from the newer import are removed.
 
 ## Blueprints
 Full format in `docs/blueprints.md`. In short:
