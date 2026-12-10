@@ -44,6 +44,8 @@ def cli_errors() -> Iterator[None]:
     """Turn expected errors into a one-line message and exit code 1."""
     try:
         yield
+    except typer.Exit:
+        raise
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from None

@@ -100,7 +100,7 @@ Identity rules:
 - A file is imported once per (file_sha256, blueprint_id, blueprint_version). Re-importing the same
   file is a no-op that reports "already imported".
 - Transactions are deduplicated across overlapping exports by `fingerprint`
-  (account, booking date, amount, normalized description) plus an occurrence counter for genuine
+  (account, booking date, amount and currency, normalized description) plus an occurrence counter for genuine
   same-day duplicates.
 - Snapshots are unique per (account, as_of, instrument including ISIN) for positions and per
   (account, as_of, currency) for balances (brokers report cash per currency). A newer import
@@ -138,6 +138,47 @@ hash → skip if already imported → detect blueprint → parse → validate �
 save the ImportBatch, records and snapshots → run processors → move the file to
 `<home>/archive/<source>/<yyyy>/` → print a summary with counts and warnings.
 `famfin import <file> --blueprint <id>@<n>` forces a blueprint.
+
+Details:
+- Order: hash, detect (or the forced blueprint), already-imported check, parse and validate,
+  resolve accounts, deduplicate, save, archive. Each file is independent: a failure never stops
+  the others, and `famfin import` exits 1 if any file failed.
+- Already imported: a file whose (sha256, blueprint id, version) is stored is reported as
+  "already imported" and left exactly where it is. It is neither archived again nor deleted, so
+  an import never removes a file it did not just store; the owner deletes the duplicate.
+- Source and account resolution: the candidate sources are the configured sources whose
+  `blueprints` list contains the blueprint id; when the blueprint's own `source` is among them,
+  only that one. Each account found in the file is matched by suffix against the `match` of the
+  candidates' accounts (a blueprint with a fixed `alias` resolves by alias), and exactly one
+  account must match. No candidate source, no match or several matches fail the file; the
+  message shows only the masked identifier (`****567`), and the raw identifier is never
+  printed, logged or stored. The file is archived under the resolved account's source id.
+- Duplicate snapshot rows: two positions with the same (account, as_of, symbol, currency, isin),
+  or two balances with the same (account, as_of, currency), fail the file; lots are not merged.
+  The reason names the record type, date and symbol or currency, never amounts.
+- Isolation: every file is handled separately and any unexpected error is reported as that file
+  failing (by exception type name only); the summary always prints.
+- Archive failure: if the batch is saved but the file cannot be moved, the file is reported as
+  imported with a warning to move it manually.
+- Failure: the file stays in the inbox with a one-line reason that names what did not match
+  (never cell values).
+- Transactions get an occurrence counter per identical (account, booking date, amount and
+  currency, normalized description) in file order, so genuine same-day duplicates are kept while rows
+  already stored by an overlapping export are dropped. The count of skipped rows is a batch warning.
+- Positions and balances in a file replace the stored snapshot of each (account, as_of) they
+  contain.
+- `famfin show positions --date D` shows, per account, the latest snapshot on or before D.
+- Archive year: the year of the latest record date in the file (as_of or booking date).
+- File names are masked in the stored batch and in output: every run of 5 or more digits keeps
+  only its last 3 (`statement_12345678.xml` becomes `statement_****678.xml`). The archived file
+  keeps its original name.
+
+`famfin blueprints approve <id>` (newest version, or `<id>@<n>`) parses the version's fixture
+sample (`<blueprint dir>/../fixtures/<id>/<n>/sample.*`, or `--fixtures <root>`), writes
+`expected.json` next to it and changes the blueprint's `status = "draft"` line to `"approved"` by
+a textual edit; both files are written to temporary names and renamed, the status last, and
+`expected.json` is removed if that fails. It refuses when the blueprint is already approved, `expected.json` exists or the fixture folder
+holds more than one `sample.*`, and reminds the owner to commit in the private repository.
 
 Processors, in order (each a class behind the `Processor` port):
 deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match receipts (v0.5).

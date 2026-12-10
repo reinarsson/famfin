@@ -19,7 +19,7 @@ class ParserRegistry:
         Args:
             parsers: Parser instances to register.
         """
-        raise NotImplementedError
+        self._parsers = list(parsers)
 
     def get(self, blueprint: Blueprint) -> Parser:
         """Return the parser that handles *blueprint*.
@@ -30,4 +30,7 @@ class ParserRegistry:
         Raises:
             KeyError: If no registered parser handles this blueprint's kind.
         """
-        raise NotImplementedError
+        for parser in self._parsers:
+            if parser.can_parse(blueprint):
+                return parser
+        raise KeyError(f"no parser for blueprint kind '{blueprint.kind}'")
