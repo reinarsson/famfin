@@ -193,12 +193,12 @@ class ImportService:
             for p in result.positions
         ]
         _reject_duplicate_snapshots(balances, positions)
-        draft, stamped = self._build_batch(
+        pending, stamped = self._build_batch(
             batch_id, sha, shown, blueprint, result.warnings, transactions, balances, positions
         )
         used = {a.id: a for a in accounts.values()}
-        saved = self._ledger.save_batch(draft, stamped, balances, positions, list(used.values()))
-        batch = _with_saved_counts(draft, saved)
+        saved = self._ledger.save_batch(pending, stamped, balances, positions, list(used.values()))
+        batch = _with_saved_counts(pending, saved)
         source_id = next((accounts[k].source_id for k in sorted(accounts)), sources[0])
         year = _record_year([t.booking_date for t in transactions], balances, positions, batch)
         return self._archive(path, shown, batch, source_id, year)
@@ -214,12 +214,12 @@ class ImportService:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
     ) -> tuple[ImportBatch, list[Transaction]]:
-        """Fingerprint the transactions and build the draft batch record.
+        """Fingerprint the transactions and build the pending batch record.
 
         The counts and warnings are provisional: the ledger corrects the transaction count and
         reports skipped duplicates once it has inserted the rows.
         """
-        draft = ImportBatch(
+        pending = ImportBatch(
             id=batch_id,
             file_sha256=sha,
             file_name=shown,
@@ -227,13 +227,13 @@ class ImportService:
             blueprint_version=blueprint.version,
             imported_at=datetime.now(UTC),
         )
-        stamped = self._dedup.deduplicate(transactions, draft)
+        stamped = self._dedup.deduplicate(transactions, pending)
         counts = {
             "transactions": len(stamped),
             "balances": len(balances),
             "positions": len(positions),
         }
-        return replace(draft, counts=counts, warnings=tuple(parse_warnings)), stamped
+        return replace(pending, counts=counts, warnings=tuple(parse_warnings)), stamped
 
     def _archive(
         self, path: Path, shown: str, batch: ImportBatch, source_id: str, year: int

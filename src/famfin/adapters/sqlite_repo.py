@@ -49,10 +49,17 @@ def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None
     return Money(amount, currency)
 
 
-def _enable_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
+def _on_connect(dbapi_connection: Any, _record: Any) -> None:
+    """Take transaction control from pysqlite and enforce foreign keys."""
+    dbapi_connection.isolation_level = None
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys = ON")
     cursor.close()
+
+
+def _on_begin(conn: Connection) -> None:
+    """Emit an explicit BEGIN so every SQLAlchemy transaction is a real SQLite transaction."""
+    conn.exec_driver_sql("BEGIN")
 
 
 class SqliteLedgerRepository:
@@ -78,17 +85,24 @@ class SqliteLedgerRepository:
         self._engine: Engine = create_engine(
             URL.create("sqlite", database=str(db_path)), poolclass=NullPool
         )
-        event.listen(self._engine, "connect", _enable_foreign_keys)
+        event.listen(self._engine, "connect", _on_connect)
+        event.listen(self._engine, "begin", _on_begin)
         try:
             with self._engine.begin() as conn:
                 version = int(conn.execute(text("PRAGMA user_version")).scalar_one())
                 if version > SCHEMA_VERSION:
                     raise RuntimeError(f"database schema version {version} is newer than supported")
                 if version == 0:
+                    # One explicit transaction: the schema and its version appear together.
                     schema.metadata.create_all(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while opening the ledger") from exc
+        except SQLAlchemyError:
+            # `from None`: the SQLAlchemy message can echo statement parameters (S5).
+            raise LedgerError("database error while opening the ledger") from None
+
+    def close(self) -> None:
+        """Dispose the engine and release the database file."""
+        self._engine.dispose()
 
     def save_batch(
         self,
@@ -125,8 +139,8 @@ class SqliteLedgerRepository:
         try:
             with self._engine.begin() as conn:
                 return self._write_batch(conn, batch, transactions, balances, positions, accounts)
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while saving the batch") from exc
+        except SQLAlchemyError:
+            raise LedgerError("database error while saving the batch") from None
 
     @staticmethod
     def _write_batch(
@@ -175,7 +189,7 @@ class SqliteLedgerRepository:
                 ],
             )
         result = SqliteLedgerRepository._insert_transactions(conn, transactions)
-        if "transactions" in batch.counts or transactions:
+        if transactions:  # a batch without transactions keeps the counts it came with
             counts = {**batch.counts, "transactions": result.transactions_inserted}
             warnings = list(batch.warnings)
             if result.transactions_skipped:
@@ -192,34 +206,39 @@ class SqliteLedgerRepository:
     def _insert_transactions(conn: Connection, transactions: list[Transaction]) -> SaveResult:
         if not transactions:
             return SaveResult(0, 0)
-        total = select(func.count()).select_from(schema.transactions)
-        before = conn.execute(total).scalar_one()
-        conn.execute(
-            sqlite_insert(schema.transactions).on_conflict_do_nothing(
-                index_elements=["fingerprint"]
-            ),
-            [
-                {
-                    "id": t.id,
-                    "account_id": t.account_id,
-                    "booking_date": t.booking_date.isoformat(),
-                    "value_date": t.value_date.isoformat(),
-                    "amount": t.amount.amount,
-                    "currency": t.amount.currency,
-                    "original_amount": t.original_amount.amount if t.original_amount else None,
-                    "original_currency": t.original_amount.currency if t.original_amount else None,
-                    "description": t.description,
-                    "counterparty": t.counterparty,
-                    "reference": t.reference,
-                    "fingerprint": t.fingerprint,
-                    "category_id": t.category_id,
-                    "transfer_id": t.transfer_id,
-                    "batch_id": t.batch_id,
-                }
-                for t in transactions
-            ],
+        # RETURNING yields one row per row actually inserted; skipped conflicts yield none.
+        stmt = (
+            sqlite_insert(schema.transactions)
+            .on_conflict_do_nothing(index_elements=["fingerprint"])
+            .returning(schema.transactions.c.fingerprint)
         )
-        inserted = conn.execute(total).scalar_one() - before
+        inserted = len(
+            conn.execute(
+                stmt,
+                [
+                    {
+                        "id": t.id,
+                        "account_id": t.account_id,
+                        "booking_date": t.booking_date.isoformat(),
+                        "value_date": t.value_date.isoformat(),
+                        "amount": t.amount.amount,
+                        "currency": t.amount.currency,
+                        "original_amount": t.original_amount.amount if t.original_amount else None,
+                        "original_currency": t.original_amount.currency
+                        if t.original_amount
+                        else None,
+                        "description": t.description,
+                        "counterparty": t.counterparty,
+                        "reference": t.reference,
+                        "fingerprint": t.fingerprint,
+                        "category_id": t.category_id,
+                        "transfer_id": t.transfer_id,
+                        "batch_id": t.batch_id,
+                    }
+                    for t in transactions
+                ],
+            ).all()
+        )
         return SaveResult(inserted, len(transactions) - inserted)
 
     @staticmethod
@@ -304,8 +323,8 @@ class SqliteLedgerRepository:
         try:
             with self._engine.connect() as conn:
                 return conn.execute(stmt).first() is not None
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while reading batches") from exc
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading batches") from None
 
     def list_batches(self) -> list[ImportBatch]:
         """Return all import batches, newest first.
@@ -318,8 +337,8 @@ class SqliteLedgerRepository:
         try:
             with self._engine.connect() as conn:
                 rows = conn.execute(stmt).mappings().all()
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while reading batches") from exc
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading batches") from None
         return [
             ImportBatch(
                 id=r[b.id],
@@ -344,8 +363,8 @@ class SqliteLedgerRepository:
         try:
             with self._engine.connect() as conn:
                 rows = conn.execute(select(schema.accounts).order_by(a.id)).mappings().all()
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while reading accounts") from exc
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading accounts") from None
         return [
             Account(
                 id=r[a.id],
@@ -385,8 +404,8 @@ class SqliteLedgerRepository:
         try:
             with self._engine.connect() as conn:
                 rows = conn.execute(stmt).mappings().all()
-        except SQLAlchemyError as exc:
-            raise LedgerError("database error while reading positions") from exc
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading positions") from None
         return [
             PositionSnapshot(
                 account_id=r[p.account_id],

@@ -10,10 +10,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, update
+from ledger_helpers import ACCOUNT, bal, batch, pos, stored_fingerprints, txn
+from sqlalchemy import Connection, create_engine, update
 from sqlalchemy.dialects import sqlite as sqlite_dialect
-from sqlalchemy.exc import StatementError
-from test_ledger_store import ACCOUNT, bal, batch, pos, stored_fingerprints, txn
+from sqlalchemy.exc import OperationalError, StatementError
 
 from famfin.adapters import sqlite_schema as schema
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
@@ -53,16 +53,6 @@ PREVIOUS_DDL = (
         batch_id TEXT NOT NULL REFERENCES batches (id), isin_key TEXT NOT NULL,
         PRIMARY KEY (account_id, as_of, symbol, currency, isin_key))""",
 )
-
-
-@pytest.fixture
-def db(tmp_path: Path) -> Path:
-    return tmp_path / "data" / "famfin.db"
-
-
-@pytest.fixture
-def repo(db: Path) -> SqliteLedgerRepository:
-    return SqliteLedgerRepository(db)
 
 
 def test_get_positions_every_filter_combination(repo: SqliteLedgerRepository) -> None:
@@ -185,3 +175,33 @@ def test_foreign_keys_enforced(repo: SqliteLedgerRepository) -> None:
     with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT])
     assert repo.list_batches() == []
+
+
+def test_schema_creation_is_all_or_nothing(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = schema.metadata.create_all
+
+    def create_then_fail(bind: Connection, *args: object, **kwargs: object) -> None:
+        original(bind)
+        raise OperationalError("boom", None, Exception("boom"))
+
+    monkeypatch.setattr(schema.metadata, "create_all", create_then_fail)
+    with pytest.raises(LedgerError):
+        SqliteLedgerRepository(db)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+    monkeypatch.undo()
+    SqliteLedgerRepository(db).close()  # a clean retry creates everything
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_ledger_errors_carry_no_values(repo: SqliteLedgerRepository) -> None:
+    secret = "SENTINEL-DESCRIPTION-91827"
+    orphan = replace(txn("f1"), account_id="nobody", description=secret)
+    with pytest.raises(LedgerError) as caught:
+        repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT])
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+    assert secret not in str(caught.value)
+    assert "-12.30" not in str(caught.value)
