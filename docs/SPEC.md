@@ -147,7 +147,17 @@ deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match 
 - famfin import [<file>] [--blueprint <id>@<n>]
 - famfin batches list
 - famfin show positions [--date YYYY-MM-DD] [--account <alias>]
-- famfin blueprints list | validate | test <id> [--file <path>] | approve <id> | schema
+- famfin blueprints list | validate | test <id|id@n> [--file <path>] [--fixtures <dir>]
+  | approve <id> | schema [--output <path>]
+  - `list`, `validate` and `test` take a repeatable `--dir <path>` for extra blueprint directories.
+    Blueprint directories are the built-ins, then `blueprint_dirs` from `famfin.toml` (relative
+    paths resolve against `<home>/config/`), then `--dir`. Without a famfin home or `famfin.toml`
+    only built-ins and `--dir` are used, with a note.
+  - `validate` exits 1 on an invalid blueprint, an unreadable `famfin.toml` or a configured
+    blueprint directory that does not exist; the other commands only warn.
+  - `test <id>` uses the newest version (or `id@n`); without `--file` it parses
+    `<blueprint dir>/../fixtures/<id>/<version>/sample.*` (`--fixtures <dir>` replaces
+    `<blueprint dir>/../fixtures`) and prints the canonical JSON (docs/blueprints.md).
 
 ## Roadmap
 - v0.1 import engine, blueprint model and interpreters (delimited, xml), SQLite, first broker
