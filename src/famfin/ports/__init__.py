@@ -19,6 +19,28 @@ class LedgerError(Exception):
     """A ledger repository operation failed (for example a database error)."""
 
 
+@dataclass(frozen=True)
+class SaveResult:
+    """What ``LedgerRepository.save_batch`` actually wrote, counted by the database.
+
+    Args:
+        transactions_inserted: Transaction rows newly stored.
+        transactions_skipped: Transaction rows ignored because their fingerprint was stored.
+    """
+
+    transactions_inserted: int
+    transactions_skipped: int
+
+
+def skipped_warning(skipped: int) -> str:
+    """Return the batch warning that reports *skipped* duplicate transactions.
+
+    Args:
+        skipped: Number of transactions skipped as already stored (must be positive).
+    """
+    return f"{skipped} duplicate transaction(s) skipped"
+
+
 @dataclass
 class ParseResult:
     """Output of a Parser.parse call: the records extracted from one file.
@@ -122,11 +144,17 @@ class LedgerRepository(Protocol):
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
-    ) -> None:
+    ) -> SaveResult:
         """Persist a complete import batch atomically.
 
-        Skips duplicate transactions by fingerprint.
-        Replaces balance/position snapshots by their identity key.
+        Inserts transactions with ``ON CONFLICT (fingerprint) DO NOTHING`` and counts the
+        inserted and skipped rows in the database; the stored batch row gets
+        ``counts["transactions"]`` set to the inserted count and, when rows were skipped, the
+        ``skipped_warning`` appended to its warnings. Replaces the balance and position
+        snapshots of every (account, as_of) in the batch.
+
+        Returns:
+            The inserted and skipped transaction counts.
         """
         ...
 
@@ -152,10 +180,6 @@ class LedgerRepository(Protocol):
 
     def accounts(self) -> list[Account]:
         """Return all accounts stored so far."""
-        ...
-
-    def existing_fingerprints(self, account_id: str) -> set[str]:
-        """Return the fingerprints of all stored transactions of *account_id*."""
         ...
 
 

@@ -1,4 +1,4 @@
-"""Post-import processors: deduplication and future pipeline steps."""
+"""Post-import processors: fingerprinting and future pipeline steps."""
 
 from __future__ import annotations
 
@@ -7,38 +7,31 @@ from dataclasses import replace
 
 from famfin.domain.fingerprint import fingerprint, normalize_description
 from famfin.domain.model import ImportBatch, Transaction
-from famfin.ports import LedgerRepository
 
 
 class Deduplicator:
-    """Removes duplicate transactions using the fingerprint field.
+    """Assigns fingerprints and ids to transactions.
 
-    Duplicates are identified by (account_id, booking_date, amount, normalised description)
-    plus an occurrence counter for genuine same-day identical transactions.
+    A fingerprint is (account_id, booking_date, amount, normalised description) plus an
+    occurrence counter, so genuine same-day identical transactions of one file stay distinct.
+    Skipping transactions already stored is the ledger's job (``ON CONFLICT DO NOTHING``).
     """
 
-    def deduplicate(
-        self,
-        transactions: list[Transaction],
-        ledger: LedgerRepository,
-        batch: ImportBatch,
-    ) -> list[Transaction]:
-        """Return *transactions* with fingerprint and id set and stored ones removed.
+    def deduplicate(self, transactions: list[Transaction], batch: ImportBatch) -> list[Transaction]:
+        """Return *transactions* with ``fingerprint``, ``id`` and ``batch_id`` set.
 
-        Identical transactions of one day get occurrence counters 0, 1, ... in file order, so
-        genuine same-day duplicates are kept while an overlapping export is dropped.
+        Identical transactions of one day get occurrence counters 0, 1, ... in file order. No row
+        is dropped here.
 
         Args:
-            transactions: Candidate transactions from the current import.
-            ledger: Repository to check for existing fingerprints.
-            batch: The current import batch (its id is stamped on kept rows).
+            transactions: Transactions from the current import.
+            batch: The current import batch (its id is stamped on every row).
 
         Returns:
-            The new transactions in file order, with ``fingerprint``, ``id`` and ``batch_id`` set.
+            The transactions in file order, stamped.
         """
         seen: Counter[tuple[str, str, str, str, str]] = Counter()
-        existing: dict[str, set[str]] = {}
-        kept: list[Transaction] = []
+        stamped: list[Transaction] = []
         for tx in transactions:
             key = (
                 tx.account_id,
@@ -50,9 +43,5 @@ class Deduplicator:
             occurrence = seen[key]
             seen[key] += 1
             fp = fingerprint(tx.account_id, tx.booking_date, tx.amount, tx.description, occurrence)
-            if tx.account_id not in existing:
-                existing[tx.account_id] = ledger.existing_fingerprints(tx.account_id)
-            if fp in existing[tx.account_id]:
-                continue
-            kept.append(replace(tx, fingerprint=fp, id=fp, batch_id=batch.id))
-        return kept
+            stamped.append(replace(tx, fingerprint=fp, id=fp, batch_id=batch.id))
+        return stamped

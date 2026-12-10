@@ -22,6 +22,8 @@ from famfin.ports import (
     LedgerRepository,
     Parser,
     ParseResult,
+    SaveResult,
+    skipped_warning,
 )
 
 Status = Literal["imported", "already_imported", "failed"]
@@ -88,7 +90,7 @@ class ImportService:
         """Import one file; a failure leaves it where it is.
 
         Steps: hash, detect (or use the forced ``id@version``), skip when already imported,
-        parse and validate, resolve accounts, deduplicate, save in one transaction, archive.
+        parse and validate, resolve accounts, fingerprint, save in one transaction, archive.
         An already-imported file is reported and left untouched (not moved or deleted). A file
         saved but not movable to the archive is still ``imported``, with a warning.
 
@@ -191,11 +193,12 @@ class ImportService:
             for p in result.positions
         ]
         _reject_duplicate_snapshots(balances, positions)
-        batch, kept = self._build_batch(
+        draft, stamped = self._build_batch(
             batch_id, sha, shown, blueprint, result.warnings, transactions, balances, positions
         )
         used = {a.id: a for a in accounts.values()}
-        self._ledger.save_batch(batch, kept, balances, positions, list(used.values()))
+        saved = self._ledger.save_batch(draft, stamped, balances, positions, list(used.values()))
+        batch = _with_saved_counts(draft, saved)
         source_id = next((accounts[k].source_id for k in sorted(accounts)), sources[0])
         year = _record_year([t.booking_date for t in transactions], balances, positions, batch)
         return self._archive(path, shown, batch, source_id, year)
@@ -211,7 +214,11 @@ class ImportService:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
     ) -> tuple[ImportBatch, list[Transaction]]:
-        """Deduplicate the transactions and build the batch record with counts and warnings."""
+        """Fingerprint the transactions and build the draft batch record.
+
+        The counts and warnings are provisional: the ledger corrects the transaction count and
+        reports skipped duplicates once it has inserted the rows.
+        """
         draft = ImportBatch(
             id=batch_id,
             file_sha256=sha,
@@ -220,16 +227,13 @@ class ImportService:
             blueprint_version=blueprint.version,
             imported_at=datetime.now(UTC),
         )
-        kept = self._dedup.deduplicate(transactions, self._ledger, draft)
-        warnings = list(parse_warnings)
-        if len(kept) < len(transactions):
-            warnings.append(f"{len(transactions) - len(kept)} duplicate transaction(s) skipped")
+        stamped = self._dedup.deduplicate(transactions, draft)
         counts = {
-            "transactions": len(kept),
+            "transactions": len(stamped),
             "balances": len(balances),
             "positions": len(positions),
         }
-        return replace(draft, counts=counts, warnings=tuple(warnings)), kept
+        return replace(draft, counts=counts, warnings=tuple(parse_warnings)), stamped
 
     def _archive(
         self, path: Path, shown: str, batch: ImportBatch, source_id: str, year: int
@@ -245,6 +249,15 @@ class ImportService:
                 reason="saved, but could not be moved to the archive; move it manually",
             )
         return ImportOutcome(shown, "imported", batch=batch)
+
+
+def _with_saved_counts(batch: ImportBatch, saved: SaveResult) -> ImportBatch:
+    """Return *batch* as the ledger stored it: inserted count and skipped-duplicate warning."""
+    warnings = batch.warnings
+    if saved.transactions_skipped:
+        warnings = (*warnings, skipped_warning(saved.transactions_skipped))
+    counts = {**batch.counts, "transactions": saved.transactions_inserted}
+    return replace(batch, counts=counts, warnings=warnings)
 
 
 def _reject_duplicate_snapshots(

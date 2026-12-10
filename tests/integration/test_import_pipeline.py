@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -103,6 +105,11 @@ def run(*args: str) -> tuple[int, str]:
 
 def repo(home: Path) -> SqliteLedgerRepository:
     return SqliteLedgerRepository(home / "data" / "famfin.db")
+
+
+def fingerprints(home: Path) -> set[str]:
+    with closing(sqlite3.connect(home / "data" / "famfin.db")) as conn:
+        return {r[0] for r in conn.execute("SELECT fingerprint FROM transactions")}
 
 
 def test_broker_import_then_show_positions(home: Path) -> None:
@@ -234,8 +241,10 @@ def test_bank_import_and_overlapping_export_dedupes(home: Path) -> None:
     assert code == 0, out
     assert "transactions=1" in out
     assert "2 duplicate transaction(s) skipped" in out
-    account = repo(home).accounts()[0]
-    assert len(repo(home).existing_fingerprints(account.id)) == 4
+    newest = repo(home).list_batches()[0]
+    assert newest.counts["transactions"] == 1
+    assert newest.warnings == ("2 duplicate transaction(s) skipped",)
+    assert len(fingerprints(home)) == 4
     assert (home / "archive" / "example-bank" / "2024" / "two.csv").is_file()
 
 
@@ -248,8 +257,7 @@ def test_same_day_duplicates_are_both_kept(home: Path) -> None:
     code, out = run("import")
     assert code == 0, out
     assert "transactions=2" in out
-    account = repo(home).accounts()[0]
-    assert len(repo(home).existing_fingerprints(account.id)) == 2
+    assert len(fingerprints(home)) == 2
 
 
 def test_archive_year_is_latest_record_year(home: Path) -> None:
@@ -298,9 +306,7 @@ def test_registry_raises_without_parser(bdir: Path, bank_bp: Path) -> None:
 def test_deduplicator_stamps_ids(home: Path) -> None:
     write(home / "inbox", "one.csv", bp_samples.BANK_CSV, "latin-1")
     assert run("import")[0] == 0
-    ledger = repo(home)
-    account = ledger.accounts()[0]
-    fps = ledger.existing_fingerprints(account.id)
+    fps = fingerprints(home)
     assert len(fps) == 3 and all(len(f) == 64 for f in fps)
 
 

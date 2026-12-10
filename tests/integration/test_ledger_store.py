@@ -77,6 +77,11 @@ def bal(amount: str, batch_id: str = "b1") -> BalanceSnapshot:
     return BalanceSnapshot(ACCOUNT.id, DAY, Money(Decimal(amount), "CHF"), batch_id)
 
 
+def stored_fingerprints(db: Path) -> set[str]:
+    with closing(sqlite3.connect(db)) as conn:
+        return {r[0] for r in conn.execute("SELECT fingerprint FROM transactions")}
+
+
 @pytest.fixture
 def db(tmp_path: Path) -> Path:
     return tmp_path / "data" / "famfin.db"
@@ -122,7 +127,7 @@ def test_decimal_round_trip_exact(repo: SqliteLedgerRepository, db: Path) -> Non
     assert p.price.amount == Decimal("1.123456789")
     assert p.cost_basis == Money(Decimal("4"), "USD")
     assert p.instrument == Instrument("ABC", "XX0000000000", AssetClass.STOCK, "USD")
-    assert repo.existing_fingerprints(ACCOUNT.id) == {"f1"}
+    assert stored_fingerprints(db) == {"f1"}
     assert repo.accounts() == [ACCOUNT]
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT amount FROM transactions").fetchone()[0] == "-12.30"
@@ -134,11 +139,10 @@ def test_null_cost_basis(repo: SqliteLedgerRepository) -> None:
     assert repo.get_positions()[0].cost_basis is None
 
 
-def test_transactions_deduplicated_by_fingerprint(repo: SqliteLedgerRepository) -> None:
+def test_transactions_deduplicated_by_fingerprint(repo: SqliteLedgerRepository, db: Path) -> None:
     repo.save_batch(batch(1), [txn("f1"), txn("f2")], [], [], [ACCOUNT])
     repo.save_batch(batch(2, sha="c" * 64), [txn("f2", "b2"), txn("f3", "b2")], [], [], [ACCOUNT])
-    assert repo.existing_fingerprints(ACCOUNT.id) == {"f1", "f2", "f3"}
-    assert repo.existing_fingerprints("unknown") == set()
+    assert stored_fingerprints(db) == {"f1", "f2", "f3"}
 
 
 def test_position_snapshot_replaced_by_newer_batch(repo: SqliteLedgerRepository) -> None:
@@ -223,13 +227,13 @@ def test_get_positions_latest_and_filters(repo: SqliteLedgerRepository) -> None:
     assert repo.get_positions(as_of=date(2000, 1, 1)) == []
 
 
-def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository) -> None:
+def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository, db: Path) -> None:
     broken = replace(pos("1"), account_id="not-an-account")
     with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [txn("f1")], [bal("1")], [broken], [ACCOUNT])
     assert repo.list_batches() == []
     assert repo.accounts() == []
-    assert repo.existing_fingerprints(ACCOUNT.id) == set()
+    assert stored_fingerprints(db) == set()
     assert not repo.batch_exists("a" * 64, "demo-csv", 1)
 
 

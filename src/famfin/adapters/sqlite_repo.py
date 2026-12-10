@@ -1,14 +1,33 @@
-"""SQLite LedgerRepository adapter."""
+"""SQLite LedgerRepository adapter on SQLAlchemy Core."""
 
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import closing
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
+from sqlalchemy import (
+    Connection,
+    Engine,
+    and_,
+    create_engine,
+    delete,
+    event,
+    func,
+    literal_column,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
+
+from famfin.adapters import sqlite_schema as schema
+from famfin.adapters.sqlite_schema import SCHEMA_VERSION
 from famfin.domain.model import (
     Account,
     AssetClass,
@@ -19,96 +38,27 @@ from famfin.domain.model import (
     Transaction,
 )
 from famfin.domain.money import Money
-from famfin.ports import LedgerError
+from famfin.ports import LedgerError, SaveResult, skipped_warning
 
-SCHEMA_VERSION = 1
-
-_SCHEMA = (
-    """
-    CREATE TABLE batches (
-        id TEXT PRIMARY KEY,
-        file_sha256 TEXT NOT NULL,
-        file_name TEXT NOT NULL,
-        blueprint_id TEXT NOT NULL,
-        blueprint_version INTEGER NOT NULL,
-        imported_at TEXT NOT NULL,
-        counts TEXT NOT NULL,
-        warnings TEXT NOT NULL,
-        UNIQUE (file_sha256, blueprint_id, blueprint_version)
-    )
-    """,
-    """
-    CREATE TABLE accounts (
-        id TEXT PRIMARY KEY,
-        source_id TEXT NOT NULL,
-        alias TEXT NOT NULL,
-        owner TEXT NOT NULL,
-        currency TEXT NOT NULL,
-        kind TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE transactions (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL REFERENCES accounts (id),
-        booking_date TEXT NOT NULL,
-        value_date TEXT NOT NULL,
-        amount TEXT NOT NULL,
-        currency TEXT NOT NULL,
-        original_amount TEXT,
-        original_currency TEXT,
-        description TEXT NOT NULL,
-        counterparty TEXT,
-        reference TEXT,
-        fingerprint TEXT NOT NULL UNIQUE,
-        category_id TEXT,
-        transfer_id TEXT,
-        batch_id TEXT NOT NULL REFERENCES batches (id)
-    )
-    """,
-    """
-    CREATE TABLE balances (
-        account_id TEXT NOT NULL REFERENCES accounts (id),
-        as_of TEXT NOT NULL,
-        currency TEXT NOT NULL,
-        amount TEXT NOT NULL,
-        batch_id TEXT NOT NULL REFERENCES batches (id),
-        PRIMARY KEY (account_id, as_of, currency)
-    )
-    """,
-    """
-    CREATE TABLE positions (
-        account_id TEXT NOT NULL REFERENCES accounts (id),
-        as_of TEXT NOT NULL,
-        symbol TEXT NOT NULL,
-        currency TEXT NOT NULL,
-        isin TEXT,
-        asset_class TEXT NOT NULL,
-        quantity TEXT NOT NULL,
-        price TEXT NOT NULL,
-        price_currency TEXT NOT NULL,
-        market_value TEXT NOT NULL,
-        market_value_currency TEXT NOT NULL,
-        cost_basis TEXT,
-        cost_basis_currency TEXT,
-        batch_id TEXT NOT NULL REFERENCES batches (id),
-        isin_key TEXT NOT NULL,
-        PRIMARY KEY (account_id, as_of, symbol, currency, isin_key)
-    )
-    """,
-)
+__all__ = ["SCHEMA_VERSION", "SqliteLedgerRepository"]
 
 
-def _money_or_none(amount: str | None, currency: str | None) -> Money | None:
+def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None:
     if amount is None or currency is None:
         return None
-    return Money(Decimal(amount), currency)
+    return Money(amount, currency)
+
+
+def _enable_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys = ON")
+    cursor.close()
 
 
 class SqliteLedgerRepository:
     """LedgerRepository backed by a SQLite database in the famfin home.
 
-    Amounts are stored as TEXT holding the exact Decimal, never as floats.
+    Amounts are stored as exact TEXT through ``DecimalText``, never as floats.
 
     Args:
         db_path: Path to the SQLite database file.
@@ -122,24 +72,23 @@ class SqliteLedgerRepository:
 
         Raises:
             RuntimeError: If the database has a newer schema version than supported.
+            LedgerError: On a database error while opening.
         """
-        self._db_path = db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._connect()) as conn:
-            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if version > SCHEMA_VERSION:
-                raise RuntimeError(f"database schema version {version} is newer than supported")
-            if version == 0:
-                conn.execute("BEGIN")
-                for statement in _SCHEMA:
-                    conn.execute(statement)
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                conn.execute("COMMIT")
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, isolation_level=None)
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+        self._engine: Engine = create_engine(
+            URL.create("sqlite", database=str(db_path)), poolclass=NullPool
+        )
+        event.listen(self._engine, "connect", _enable_foreign_keys)
+        try:
+            with self._engine.begin() as conn:
+                version = int(conn.execute(text("PRAGMA user_version")).scalar_one())
+                if version > SCHEMA_VERSION:
+                    raise RuntimeError(f"database schema version {version} is newer than supported")
+                if version == 0:
+                    schema.metadata.create_all(conn)
+                    conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
+        except SQLAlchemyError as exc:
+            raise LedgerError("database error while opening the ledger") from exc
 
     def save_batch(
         self,
@@ -148,132 +97,189 @@ class SqliteLedgerRepository:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
-    ) -> None:
+    ) -> SaveResult:
         """Persist a complete import batch atomically (all or nothing).
 
-        Raises:
-            LedgerError: On any database error (nothing is written).
+        The batch row is written first, then the records; afterwards the row's counts are
+        updated to the transactions actually inserted, and a skipped-duplicates warning is
+        appended when the database ignored rows by fingerprint. Each (account, as_of) snapshot
+        present in the batch replaces the stored one.
 
         Args:
             batch: The import batch record.
-            transactions: Transaction rows to insert (duplicates skipped by fingerprint).
-            balances: Balance snapshots to upsert by (account_id, as_of, currency).
-            positions: Position snapshots to upsert by (account_id, as_of, symbol, currency).
+            transactions: Transaction rows to insert (rows whose fingerprint is stored are
+                skipped by ``ON CONFLICT (fingerprint) DO NOTHING``).
+            balances: Balance snapshots replacing the stored (account_id, as_of) snapshots.
+            positions: Position snapshots replacing the stored (account_id, as_of) snapshots.
             accounts: Accounts referenced in this batch (upserted by id).
+
+        Returns:
+            The transaction counts inserted and skipped, as counted by the database.
+
+        Raises:
+            ValueError: If ``batch.imported_at`` is not timezone-aware.
+            LedgerError: On any database error (nothing is written).
         """
+        if batch.imported_at.tzinfo is None:
+            raise ValueError("batch.imported_at must be timezone-aware")
         try:
-            with closing(self._connect()) as conn:
-                conn.execute("BEGIN")
-                try:
-                    self._write_batch(conn, batch, transactions, balances, positions, accounts)
-                except BaseException:
-                    conn.execute("ROLLBACK")
-                    raise
-                conn.execute("COMMIT")
-        except sqlite3.Error as exc:
+            with self._engine.begin() as conn:
+                return self._write_batch(conn, batch, transactions, balances, positions, accounts)
+        except SQLAlchemyError as exc:
             raise LedgerError("database error while saving the batch") from exc
 
     @staticmethod
     def _write_batch(
-        conn: sqlite3.Connection,
+        conn: Connection,
         batch: ImportBatch,
         transactions: list[Transaction],
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
-    ) -> None:
-        imported_at = batch.imported_at
-        if imported_at.tzinfo is None:
-            raise ValueError("batch.imported_at must be timezone-aware")
+    ) -> SaveResult:
         conn.execute(
-            "INSERT INTO batches VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                batch.id,
-                batch.file_sha256,
-                batch.file_name,
-                batch.blueprint_id,
-                batch.blueprint_version,
-                imported_at.astimezone(UTC).isoformat(),
-                json.dumps(batch.counts, sort_keys=True),
-                json.dumps(list(batch.warnings)),
+            schema.batches.insert().values(
+                id=batch.id,
+                file_sha256=batch.file_sha256,
+                file_name=batch.file_name,
+                blueprint_id=batch.blueprint_id,
+                blueprint_version=batch.blueprint_version,
+                imported_at=batch.imported_at.astimezone(UTC).isoformat(),
+                counts=json.dumps(batch.counts, sort_keys=True),
+                warnings=json.dumps(list(batch.warnings)),
+            )
+        )
+        if accounts:
+            upsert = sqlite_insert(schema.accounts)
+            conn.execute(
+                upsert.on_conflict_do_update(
+                    index_elements=["id"],
+                    set_={
+                        "source_id": upsert.excluded.source_id,
+                        "alias": upsert.excluded.alias,
+                        "owner": upsert.excluded.owner,
+                        "currency": upsert.excluded.currency,
+                        "kind": upsert.excluded.kind,
+                    },
+                ),
+                [
+                    {
+                        "id": a.id,
+                        "source_id": a.source_id,
+                        "alias": a.alias,
+                        "owner": a.owner,
+                        "currency": a.currency,
+                        "kind": a.kind,
+                    }
+                    for a in accounts
+                ],
+            )
+        result = SqliteLedgerRepository._insert_transactions(conn, transactions)
+        if "transactions" in batch.counts or transactions:
+            counts = {**batch.counts, "transactions": result.transactions_inserted}
+            warnings = list(batch.warnings)
+            if result.transactions_skipped:
+                warnings.append(skipped_warning(result.transactions_skipped))
+            conn.execute(
+                update(schema.batches)
+                .where(schema.batches.c.id == batch.id)
+                .values(counts=json.dumps(counts, sort_keys=True), warnings=json.dumps(warnings))
+            )
+        SqliteLedgerRepository._replace_snapshots(conn, balances, positions)
+        return result
+
+    @staticmethod
+    def _insert_transactions(conn: Connection, transactions: list[Transaction]) -> SaveResult:
+        if not transactions:
+            return SaveResult(0, 0)
+        total = select(func.count()).select_from(schema.transactions)
+        before = conn.execute(total).scalar_one()
+        conn.execute(
+            sqlite_insert(schema.transactions).on_conflict_do_nothing(
+                index_elements=["fingerprint"]
             ),
-        )
-        conn.executemany(
-            "INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET "
-            "source_id = excluded.source_id, alias = excluded.alias, owner = excluded.owner, "
-            "currency = excluded.currency, kind = excluded.kind",
-            [(a.id, a.source_id, a.alias, a.owner, a.currency, a.kind) for a in accounts],
-        )
-        conn.executemany(
-            "INSERT INTO transactions VALUES "
-            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (fingerprint) DO NOTHING",
             [
-                (
-                    t.id,
-                    t.account_id,
-                    t.booking_date.isoformat(),
-                    t.value_date.isoformat(),
-                    str(t.amount.amount),
-                    t.amount.currency,
-                    str(t.original_amount.amount) if t.original_amount else None,
-                    t.original_amount.currency if t.original_amount else None,
-                    t.description,
-                    t.counterparty,
-                    t.reference,
-                    t.fingerprint,
-                    t.category_id,
-                    t.transfer_id,
-                    t.batch_id,
-                )
+                {
+                    "id": t.id,
+                    "account_id": t.account_id,
+                    "booking_date": t.booking_date.isoformat(),
+                    "value_date": t.value_date.isoformat(),
+                    "amount": t.amount.amount,
+                    "currency": t.amount.currency,
+                    "original_amount": t.original_amount.amount if t.original_amount else None,
+                    "original_currency": t.original_amount.currency if t.original_amount else None,
+                    "description": t.description,
+                    "counterparty": t.counterparty,
+                    "reference": t.reference,
+                    "fingerprint": t.fingerprint,
+                    "category_id": t.category_id,
+                    "transfer_id": t.transfer_id,
+                    "batch_id": t.batch_id,
+                }
                 for t in transactions
             ],
         )
+        inserted = conn.execute(total).scalar_one() - before
+        return SaveResult(inserted, len(transactions) - inserted)
+
+    @staticmethod
+    def _replace_snapshots(
+        conn: Connection,
+        balances: list[BalanceSnapshot],
+        positions: list[PositionSnapshot],
+    ) -> None:
         # A newer import replaces the whole snapshot of each (account, as_of) it contains.
-        conn.executemany(
-            "DELETE FROM balances WHERE account_id = ? AND as_of = ?",
-            {(b.account_id, b.as_of.isoformat()) for b in balances},
-        )
-        conn.executemany(
-            "DELETE FROM positions WHERE account_id = ? AND as_of = ?",
-            {(p.account_id, p.as_of.isoformat()) for p in positions},
-        )
-        conn.executemany(
-            "INSERT INTO balances VALUES (?, ?, ?, ?, ?)",
-            [
-                (
-                    b.account_id,
-                    b.as_of.isoformat(),
-                    b.balance.currency,
-                    str(b.balance.amount),
-                    b.batch_id,
+        bal, pos = schema.balances.c, schema.positions.c
+        for account_id, as_of in {(b.account_id, b.as_of.isoformat()) for b in balances}:
+            conn.execute(
+                delete(schema.balances).where(
+                    and_(bal.account_id == account_id, bal.as_of == as_of)
                 )
-                for b in balances
-            ],
-        )
-        conn.executemany(
-            "INSERT INTO positions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    p.account_id,
-                    p.as_of.isoformat(),
-                    p.instrument.symbol,
-                    p.instrument.currency,
-                    p.instrument.isin,
-                    p.instrument.asset_class.value,
-                    str(p.quantity),
-                    str(p.price.amount),
-                    p.price.currency,
-                    str(p.market_value.amount),
-                    p.market_value.currency,
-                    str(p.cost_basis.amount) if p.cost_basis else None,
-                    p.cost_basis.currency if p.cost_basis else None,
-                    p.batch_id,
-                    p.instrument.isin or "",
+            )
+        for account_id, as_of in {(p.account_id, p.as_of.isoformat()) for p in positions}:
+            conn.execute(
+                delete(schema.positions).where(
+                    and_(pos.account_id == account_id, pos.as_of == as_of)
                 )
-                for p in positions
-            ],
-        )
+            )
+        if balances:
+            conn.execute(
+                schema.balances.insert(),
+                [
+                    {
+                        "account_id": b.account_id,
+                        "as_of": b.as_of.isoformat(),
+                        "currency": b.balance.currency,
+                        "amount": b.balance.amount,
+                        "batch_id": b.batch_id,
+                    }
+                    for b in balances
+                ],
+            )
+        if positions:
+            conn.execute(
+                schema.positions.insert(),
+                [
+                    {
+                        "account_id": p.account_id,
+                        "as_of": p.as_of.isoformat(),
+                        "symbol": p.instrument.symbol,
+                        "currency": p.instrument.currency,
+                        "isin": p.instrument.isin,
+                        "asset_class": p.instrument.asset_class.value,
+                        "quantity": p.quantity,
+                        "price": p.price.amount,
+                        "price_currency": p.price.currency,
+                        "market_value": p.market_value.amount,
+                        "market_value_currency": p.market_value.currency,
+                        "cost_basis": p.cost_basis.amount if p.cost_basis else None,
+                        "cost_basis_currency": p.cost_basis.currency if p.cost_basis else None,
+                        "batch_id": p.batch_id,
+                        "isin_key": p.instrument.isin or "",
+                    }
+                    for p in positions
+                ],
+            )
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool:
         """Return True if this exact (file, blueprint, version) has been imported.
@@ -282,59 +288,75 @@ class SqliteLedgerRepository:
             file_sha256: SHA-256 hex digest of the file.
             blueprint_id: Blueprint format id.
             blueprint_version: Blueprint version number.
+
+        Raises:
+            LedgerError: On a database error.
         """
-        with closing(self._connect()) as conn:
-            row = conn.execute(
-                "SELECT 1 FROM batches WHERE file_sha256 = ? AND blueprint_id = ? "
-                "AND blueprint_version = ?",
-                (file_sha256, blueprint_id, blueprint_version),
-            ).fetchone()
-        return row is not None
+        stmt = (
+            select(schema.batches.c.id)
+            .where(
+                schema.batches.c.file_sha256 == file_sha256,
+                schema.batches.c.blueprint_id == blueprint_id,
+                schema.batches.c.blueprint_version == blueprint_version,
+            )
+            .limit(1)
+        )
+        try:
+            with self._engine.connect() as conn:
+                return conn.execute(stmt).first() is not None
+        except SQLAlchemyError as exc:
+            raise LedgerError("database error while reading batches") from exc
 
     def list_batches(self) -> list[ImportBatch]:
-        """Return all import batches, newest first."""
-        with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT id, file_sha256, file_name, blueprint_id, blueprint_version, "
-                "imported_at, counts, warnings FROM batches "
-                "ORDER BY imported_at DESC, rowid DESC"
-            ).fetchall()
+        """Return all import batches, newest first.
+
+        Raises:
+            LedgerError: On a database error.
+        """
+        b = schema.batches.c
+        stmt = select(schema.batches).order_by(b.imported_at.desc(), literal_column("rowid").desc())
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).mappings().all()
+        except SQLAlchemyError as exc:
+            raise LedgerError("database error while reading batches") from exc
         return [
             ImportBatch(
-                id=r[0],
-                file_sha256=r[1],
-                file_name=r[2],
-                blueprint_id=r[3],
-                blueprint_version=r[4],
-                imported_at=datetime.fromisoformat(r[5]),
-                counts=json.loads(r[6]),
-                warnings=tuple(json.loads(r[7])),
+                id=r[b.id],
+                file_sha256=r[b.file_sha256],
+                file_name=r[b.file_name],
+                blueprint_id=r[b.blueprint_id],
+                blueprint_version=r[b.blueprint_version],
+                imported_at=datetime.fromisoformat(r[b.imported_at]),
+                counts=json.loads(r[b.counts]),
+                warnings=tuple(json.loads(r[b.warnings])),
             )
             for r in rows
         ]
 
     def accounts(self) -> list[Account]:
-        """Return all stored accounts, ordered by id."""
-        with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT id, source_id, alias, owner, currency, kind FROM accounts ORDER BY id"
-            ).fetchall()
+        """Return all stored accounts, ordered by id.
+
+        Raises:
+            LedgerError: On a database error.
+        """
+        a = schema.accounts.c
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(select(schema.accounts).order_by(a.id)).mappings().all()
+        except SQLAlchemyError as exc:
+            raise LedgerError("database error while reading accounts") from exc
         return [
-            Account(id=r[0], source_id=r[1], alias=r[2], owner=r[3], currency=r[4], kind=r[5])
+            Account(
+                id=r[a.id],
+                source_id=r[a.source_id],
+                alias=r[a.alias],
+                owner=r[a.owner],
+                currency=r[a.currency],
+                kind=r[a.kind],
+            )
             for r in rows
         ]
-
-    def existing_fingerprints(self, account_id: str) -> set[str]:
-        """Return the fingerprints of all stored transactions of *account_id*.
-
-        Args:
-            account_id: Account to look up.
-        """
-        with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT fingerprint FROM transactions WHERE account_id = ?", (account_id,)
-            ).fetchall()
-        return {r[0] for r in rows}
 
     def get_positions(
         self,
@@ -347,41 +369,39 @@ class SqliteLedgerRepository:
             as_of: Per account, the latest snapshot on or before this date. If None, the
                 latest snapshot per account.
             account_id: Restrict to this account id (all if None).
+
+        Raises:
+            LedgerError: On a database error.
         """
-        sql = (
-            "SELECT account_id, as_of, symbol, currency, isin, asset_class, quantity, price, "
-            "price_currency, market_value, market_value_currency, cost_basis, "
-            "cost_basis_currency, batch_id FROM positions AS p WHERE 1 = 1"
-        )
-        params: list[str] = []
-        if as_of is None:
-            sql += (
-                " AND p.as_of = (SELECT MAX(as_of) FROM positions WHERE account_id = p.account_id)"
-            )
-        else:
-            sql += (
-                " AND p.as_of = (SELECT MAX(as_of) FROM positions "
-                "WHERE account_id = p.account_id AND as_of <= ?)"
-            )
-            params.append(as_of.isoformat())
+        p = schema.positions.c
+        newest = schema.positions.alias("newest")
+        latest = select(func.max(newest.c.as_of)).where(newest.c.account_id == p.account_id)
+        if as_of is not None:
+            latest = latest.where(newest.c.as_of <= as_of.isoformat())
+        stmt = select(schema.positions).where(p.as_of == latest.scalar_subquery())
         if account_id is not None:
-            sql += " AND p.account_id = ?"
-            params.append(account_id)
-        sql += " ORDER BY p.account_id, p.as_of, p.symbol, p.currency"
-        with closing(self._connect()) as conn:
-            rows = conn.execute(sql, params).fetchall()
+            stmt = stmt.where(p.account_id == account_id)
+        stmt = stmt.order_by(p.account_id, p.as_of, p.symbol, p.currency)
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).mappings().all()
+        except SQLAlchemyError as exc:
+            raise LedgerError("database error while reading positions") from exc
         return [
             PositionSnapshot(
-                account_id=r[0],
-                as_of=date.fromisoformat(r[1]),
+                account_id=r[p.account_id],
+                as_of=date.fromisoformat(r[p.as_of]),
                 instrument=Instrument(
-                    symbol=r[2], isin=r[4], asset_class=AssetClass(r[5]), currency=r[3]
+                    symbol=r[p.symbol],
+                    isin=r[p.isin],
+                    asset_class=AssetClass(r[p.asset_class]),
+                    currency=r[p.currency],
                 ),
-                quantity=Decimal(r[6]),
-                price=Money(Decimal(r[7]), r[8]),
-                market_value=Money(Decimal(r[9]), r[10]),
-                cost_basis=_money_or_none(r[11], r[12]),
-                batch_id=r[13],
+                quantity=r[p.quantity],
+                price=Money(r[p.price], r[p.price_currency]),
+                market_value=Money(r[p.market_value], r[p.market_value_currency]),
+                cost_basis=_money_or_none(r[p.cost_basis], r[p.cost_basis_currency]),
+                batch_id=r[p.batch_id],
             )
             for r in rows
         ]
