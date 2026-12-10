@@ -206,3 +206,19 @@ def test_non_table_source_and_blank_alias(tmp_path: Path) -> None:
         FamfinConfig(make_home(tmp_path, banks="demo = 3\n"))
     with pytest.raises(ConfigError, match=r"accounts\.0\.alias"):
         FamfinConfig(make_home(tmp_path / "w", banks=BANKS_TOML.replace("Main Account", "---")))
+
+
+def test_account_id_collision_across_sources(tmp_path: Path) -> None:
+    clash = BANKS_TOML.replace("demo-bank", "demo").replace("Main Account", "bank-x")
+    other = BANKS_TOML.replace("demo-bank", "demo-bank").replace("Main Account", "x")
+    with pytest.raises(ConfigError, match=r"cards\.toml.*already used by \[demo\] in banks\.toml"):
+        FamfinConfig(
+            make_home(tmp_path, banks=clash, cards=other.replace("demo-bank", "demo-bank"))
+        )
+
+
+def test_payment_account_category(tmp_path: Path) -> None:
+    text = BANKS_TOML.replace('country = "CH"', 'country = "CH"\ncategory = "payment_account"')
+    config = FamfinConfig(make_home(tmp_path, other=text))
+    assert config.sources[0].category is SourceCategory.PAYMENT_ACCOUNT
+    assert config.accounts[0].kind == "payment"

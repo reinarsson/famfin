@@ -22,11 +22,16 @@ _CATEGORY_FILES: dict[str, SourceCategory] = {
     "investments.toml": SourceCategory.BROKER,
     "other.toml": SourceCategory.REFERENCE_DATA,
 }
-_OTHER_CATEGORIES = {SourceCategory.RECEIPTS, SourceCategory.REFERENCE_DATA}
+_OTHER_CATEGORIES = (
+    SourceCategory.RECEIPTS,
+    SourceCategory.REFERENCE_DATA,
+    SourceCategory.PAYMENT_ACCOUNT,
+)
 _KIND_BY_CATEGORY: dict[SourceCategory, str] = {
     SourceCategory.BANK: "bank",
     SourceCategory.CARD: "card",
     SourceCategory.BROKER: "brokerage",
+    SourceCategory.PAYMENT_ACCOUNT: "payment",
 }
 
 
@@ -127,6 +132,7 @@ class FamfinConfig:
         self._sources: list[Source] = []
         self._accounts: dict[str, list[Account]] = {}
         self._match: dict[str, str] = {}
+        self._file_of: dict[str, str] = {}
         for file_name, default_category in _CATEGORY_FILES.items():
             path = config_dir / file_name
             if path.is_file():
@@ -155,6 +161,12 @@ class FamfinConfig:
                 account_id = f"{source_id}-{slug}"
                 if any(a.id == account_id for a in accounts):
                     raise ConfigError(f"{where}.alias: duplicate account alias in source")
+                for other_source, others in self._accounts.items():
+                    if any(a.id == account_id for a in others):
+                        raise ConfigError(
+                            f"{where}: account id '{account_id}' already used by "
+                            f"[{other_source}] in {self._file_of[other_source]}"
+                        )
                 accounts.append(
                     Account(
                         id=account_id,
@@ -167,6 +179,7 @@ class FamfinConfig:
                 )
                 self._match[account_id] = acc.match
             self._accounts[source_id] = accounts
+            self._file_of[source_id] = file
             self._sources.append(
                 Source(
                     id=source_id,
@@ -188,7 +201,10 @@ class FamfinConfig:
         for category in _OTHER_CATEGORIES:
             if model.category == category.value:
                 return category
-        raise ConfigError(f"{file}: [{source_id}] category: must be 'receipts' or 'reference_data'")
+        raise ConfigError(
+            f"{file}: [{source_id}] category: must be 'receipts', "
+            "'reference_data' or 'payment_account'"
+        )
 
     @property
     def base_currency(self) -> str:

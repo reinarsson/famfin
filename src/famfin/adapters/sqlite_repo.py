@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -91,7 +91,8 @@ _SCHEMA = (
         cost_basis TEXT,
         cost_basis_currency TEXT,
         batch_id TEXT NOT NULL REFERENCES batches (id),
-        PRIMARY KEY (account_id, as_of, symbol, currency)
+        isin_key TEXT NOT NULL,
+        PRIMARY KEY (account_id, as_of, symbol, currency, isin_key)
     )
     """,
 )
@@ -174,6 +175,9 @@ class SqliteLedgerRepository:
         positions: list[PositionSnapshot],
         accounts: list[Account],
     ) -> None:
+        imported_at = batch.imported_at
+        if imported_at.tzinfo is None:
+            raise ValueError("batch.imported_at must be timezone-aware")
         conn.execute(
             "INSERT INTO batches VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
@@ -182,7 +186,7 @@ class SqliteLedgerRepository:
                 batch.file_name,
                 batch.blueprint_id,
                 batch.blueprint_version,
-                batch.imported_at.isoformat(),
+                imported_at.astimezone(UTC).isoformat(),
                 json.dumps(batch.counts, sort_keys=True),
                 json.dumps(list(batch.warnings)),
             ),
@@ -194,8 +198,9 @@ class SqliteLedgerRepository:
             [(a.id, a.source_id, a.alias, a.owner, a.currency, a.kind) for a in accounts],
         )
         conn.executemany(
-            "INSERT OR IGNORE INTO transactions VALUES "
-            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO transactions VALUES "
+            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (fingerprint) DO NOTHING",
             [
                 (
                     t.id,
@@ -217,8 +222,17 @@ class SqliteLedgerRepository:
                 for t in transactions
             ],
         )
+        # A newer import replaces the whole snapshot of each (account, as_of) it contains.
         conn.executemany(
-            "INSERT OR REPLACE INTO balances VALUES (?, ?, ?, ?, ?)",
+            "DELETE FROM balances WHERE account_id = ? AND as_of = ?",
+            {(b.account_id, b.as_of.isoformat()) for b in balances},
+        )
+        conn.executemany(
+            "DELETE FROM positions WHERE account_id = ? AND as_of = ?",
+            {(p.account_id, p.as_of.isoformat()) for p in positions},
+        )
+        conn.executemany(
+            "INSERT INTO balances VALUES (?, ?, ?, ?, ?)",
             [
                 (
                     b.account_id,
@@ -231,7 +245,7 @@ class SqliteLedgerRepository:
             ],
         )
         conn.executemany(
-            "INSERT OR REPLACE INTO positions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO positions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     p.account_id,
@@ -248,6 +262,7 @@ class SqliteLedgerRepository:
                     str(p.cost_basis.amount) if p.cost_basis else None,
                     p.cost_basis.currency if p.cost_basis else None,
                     p.batch_id,
+                    p.instrument.isin or "",
                 )
                 for p in positions
             ],
@@ -297,7 +312,10 @@ class SqliteLedgerRepository:
             rows = conn.execute(
                 "SELECT id, source_id, alias, owner, currency, kind FROM accounts ORDER BY id"
             ).fetchall()
-        return [Account(*r) for r in rows]
+        return [
+            Account(id=r[0], source_id=r[1], alias=r[2], owner=r[3], currency=r[4], kind=r[5])
+            for r in rows
+        ]
 
     def existing_fingerprints(self, account_id: str) -> set[str]:
         """Return the fingerprints of all stored transactions of *account_id*.

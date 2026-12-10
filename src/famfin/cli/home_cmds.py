@@ -72,11 +72,11 @@ def init_home() -> None:
     """Create the home layout and copy example config files that are not yet present."""
     with cli_errors():
         home = open_home()
-        for directory in home.layout.values():
-            directory.mkdir(parents=True, exist_ok=True)
         example = example_config_dir()
         if not example.is_dir():
             raise FileNotFoundError("example config not found")
+        for directory in home.layout.values():
+            directory.mkdir(parents=True, exist_ok=True)
         copied = 0
         for source in sorted(p for p in example.iterdir() if p.is_file()):
             target = home.layout["config"] / source.name
