@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from famfin.cli import blueprint_cmds, home_cmds
+from famfin.cli import blueprint_cmds, home_cmds, import_cmds
 
 app = typer.Typer(help="famfin — local-first household finance dashboard.")
 batches_app = typer.Typer(help="Manage import batches.")
@@ -36,7 +36,7 @@ def import_cmd(
     ] = None,
 ) -> None:
     """Import export files from the inbox (or a specific file)."""
-    raise NotImplementedError
+    import_cmds.run_import(file, blueprint)
 
 
 @batches_app.command(name="list")
@@ -57,15 +57,20 @@ def show_positions(
     ] = None,
 ) -> None:
     """Show portfolio positions."""
-    raise NotImplementedError
+    import_cmds.show_positions(date, account)
 
 
 @blueprints_app.command()
 def approve(
     blueprint_id: Annotated[str, typer.Argument(help="Blueprint id to approve.")],
+    fixtures: Annotated[
+        Path | None,
+        typer.Option("--fixtures", help="Fixtures root (default: <blueprint dir>/../fixtures)."),
+    ] = None,
+    dir_: blueprint_cmds.DirOption = None,
 ) -> None:
     """Approve a blueprint: write expected.json from the fixture sample."""
-    raise NotImplementedError
+    import_cmds.approve_blueprint(blueprint_id, fixtures, dir_)
 
 
 blueprint_cmds.register(blueprints_app)

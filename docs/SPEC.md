@@ -139,6 +139,35 @@ save the ImportBatch, records and snapshots → run processors → move the file
 `<home>/archive/<source>/<yyyy>/` → print a summary with counts and warnings.
 `famfin import <file> --blueprint <id>@<n>` forces a blueprint.
 
+Details:
+- Order: hash, detect (or the forced blueprint), already-imported check, parse and validate,
+  resolve accounts, deduplicate, save, archive. Each file is independent: a failure never stops
+  the others, and `famfin import` exits 1 if any file failed.
+- Already imported: a file whose (sha256, blueprint id, version) is stored is reported as
+  "already imported" and left exactly where it is. It is neither archived again nor deleted, so
+  an import never removes a file it did not just store; the owner deletes the duplicate.
+- Account resolution: each account found in the file is matched by suffix against the `match` of
+  the accounts of the blueprint's source (a blueprint with a fixed `alias` resolves by alias
+  within that source). No match or more than one match fails the file with the masked
+  identifier (`****567`); the raw identifier is never printed, logged or stored.
+- Failure: the file stays in the inbox with a one-line reason that names what did not match
+  (never cell values).
+- Transactions get an occurrence counter per identical (account, booking date, amount,
+  normalized description) in file order, so genuine same-day duplicates are kept while rows
+  already stored by an overlapping export are dropped. The count of skipped rows is a batch warning.
+- Positions and balances in a file replace the stored snapshot of each (account, as_of) they
+  contain.
+- Archive year: the year of the latest record date in the file (as_of or booking date).
+- File names are masked in the stored batch and in output: every run of 5 or more digits keeps
+  only its last 3 (`statement_12345678.xml` becomes `statement_****678.xml`). The archived file
+  keeps its original name.
+
+`famfin blueprints approve <id>` (newest version, or `<id>@<n>`) parses the version's fixture
+sample (`<blueprint dir>/../fixtures/<id>/<n>/sample.*`, or `--fixtures <root>`), writes
+`expected.json` next to it and changes the blueprint's `status = "draft"` line to `"approved"` by
+a textual edit. It refuses when the blueprint is already approved or `expected.json` exists, and
+reminds the owner to commit in the private repository.
+
 Processors, in order (each a class behind the `Processor` port):
 deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match receipts (v0.5).
 

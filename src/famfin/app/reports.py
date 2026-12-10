@@ -21,7 +21,11 @@ class ReportService:
         Args:
             ledger: Repository to query.
         """
-        raise NotImplementedError
+        self._ledger = ledger
+
+    def account_aliases(self) -> dict[str, str]:
+        """Return a mapping of stored account id to alias."""
+        return {a.id: a.alias for a in self._ledger.accounts()}
 
     def positions(
         self,
@@ -33,5 +37,16 @@ class ReportService:
         Args:
             as_of: Show positions as of this date (latest if None).
             account_alias: Restrict to this account alias (all if None).
+
+        Raises:
+            ValueError: If *account_alias* matches no stored account.
         """
-        raise NotImplementedError
+        if account_alias is None:
+            return self._ledger.get_positions(as_of=as_of)
+        ids = [a.id for a in self._ledger.accounts() if a.alias == account_alias]
+        if not ids:
+            raise ValueError(f"no account with alias '{account_alias}'")
+        found: list[PositionSnapshot] = []
+        for account_id in ids:
+            found.extend(self._ledger.get_positions(as_of=as_of, account_id=account_id))
+        return found

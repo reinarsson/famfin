@@ -73,6 +73,23 @@ def _resolve(loader: BlueprintLoader, ref: str) -> Blueprint:
         raise typer.Exit(1) from None
 
 
+def sample_for(loader: BlueprintLoader, bp: Blueprint, fixtures: Path | None) -> Path:
+    """Return the fixture sample of *bp*: ``<fixtures>/<id>/<version>/sample.*``.
+
+    The fixtures root defaults to ``<blueprint dir>/../fixtures``.
+
+    Raises:
+        typer.Exit: With code 1 when no sample exists.
+    """
+    root = fixtures or loader.path_of(bp.id, bp.version).parent.parent / "fixtures"
+    folder = root / bp.id / str(bp.version)
+    samples = sorted(folder.glob("sample.*")) if folder.is_dir() else []
+    if not samples:
+        typer.echo(f"No sample found: expected {folder / 'sample.*'}", err=True)
+        raise typer.Exit(1)
+    return samples[0]
+
+
 def blueprints_list(dir_: DirOption = None) -> None:
     """List all available blueprints."""
     loader = _loader(dir_)
@@ -123,13 +140,7 @@ def blueprints_test(
     loader = _loader(dir_)
     bp = _resolve(loader, blueprint_id)
     if file is None:
-        root = fixtures or loader.path_of(bp.id, bp.version).parent.parent / "fixtures"
-        folder = root / bp.id / str(bp.version)
-        samples = sorted(folder.glob("sample.*")) if folder.is_dir() else []
-        if not samples:
-            typer.echo(f"No sample found: expected {folder / 'sample.*'}", err=True)
-            raise typer.Exit(1)
-        file = samples[0]
+        file = sample_for(loader, bp, fixtures)
     if not file.is_file():
         typer.echo("The file to parse does not exist.", err=True)
         raise typer.Exit(1)

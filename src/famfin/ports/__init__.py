@@ -74,8 +74,20 @@ class BlueprintStore(Protocol):
         """
         ...
 
+    def newest(self, blueprint_id: str) -> Blueprint:
+        """Return the highest version of *blueprint_id*.
+
+        Raises:
+            KeyError: If no version of the id exists.
+        """
+        ...
+
     def detect(self, path: Path) -> Blueprint | None:
         """Return the newest matching blueprint for *path*, or None if no match."""
+        ...
+
+    def detect_with_reason(self, path: Path) -> tuple[Blueprint | None, str]:
+        """Return ``(blueprint, "")`` on a match, else ``(None, reason)`` (no file content)."""
         ...
 
 
@@ -143,6 +155,10 @@ class AccountResolver(Protocol):
 
     def resolve(self, source_id: str, raw_identifier: str) -> Account | None:
         """Return the Account whose match suffix is a suffix of *raw_identifier*, or None."""
+        ...
+
+    def resolve_alias(self, source_id: str, alias: str) -> Account | None:
+        """Return the Account of *source_id* with the fixed *alias*, or None."""
         ...
 
 
