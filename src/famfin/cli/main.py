@@ -7,6 +7,8 @@ from typing import Annotated
 
 import typer
 
+from famfin.cli import home_cmds
+
 app = typer.Typer(help="famfin — local-first household finance dashboard.")
 batches_app = typer.Typer(help="Manage import batches.")
 show_app = typer.Typer(help="Show data from the ledger.")
@@ -20,7 +22,7 @@ app.add_typer(blueprints_app, name="blueprints")
 @app.command()
 def init() -> None:
     """Initialise the famfin home directory."""
-    raise NotImplementedError
+    home_cmds.init_home()
 
 
 @app.command(name="import")
@@ -40,7 +42,7 @@ def import_cmd(
 @batches_app.command(name="list")
 def batches_list() -> None:
     """List all import batches."""
-    raise NotImplementedError
+    home_cmds.list_batches()
 
 
 @show_app.command(name="positions")
