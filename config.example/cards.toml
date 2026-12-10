@@ -1,0 +1,11 @@
+# Cards. One table per source, keyed by an id you choose.
+# [example-card]
+# name = "Example Card"
+# country = "CH"
+# blueprints = ["example-card-csv"]
+#
+# [[example-card.accounts]]
+# alias = "Main card"
+# owner = "me"
+# currency = "CHF"
+# match = "5678"   # identifier suffix only, never the full number

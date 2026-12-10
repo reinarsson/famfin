@@ -1,0 +1,11 @@
+# Banks. One table per source, keyed by an id you choose.
+# [example-bank]
+# name = "Example Bank"
+# country = "CH"
+# blueprints = ["example-bank-csv"]
+#
+# [[example-bank.accounts]]
+# alias = "Main account"
+# owner = "me"
+# currency = "CHF"
+# match = "1234"   # identifier suffix only, never the full number
