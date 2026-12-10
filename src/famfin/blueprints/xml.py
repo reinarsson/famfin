@@ -9,7 +9,14 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml import ElementTree as SafeET
 
 from famfin.blueprints.model import Blueprint, Condition, FieldMapping
-from famfin.blueprints.records import AccountKeys, FieldError, build, clean, convert
+from famfin.blueprints.records import (
+    AccountKeys,
+    FieldError,
+    asset_class_warning,
+    build,
+    clean,
+    convert,
+)
 from famfin.blueprints.validation import validate_result
 from famfin.ports import ParseResult
 
@@ -21,12 +28,26 @@ def parse_xml_text(text: str) -> Element:
         ValueError: If the text is not well-formed or uses forbidden constructs.
     """
     try:
-        root: Element = SafeET.fromstring(text.removeprefix("﻿"))
+        root: Element = SafeET.fromstring(text.removeprefix("\ufeff"), forbid_dtd=True)
     except ParseError as exc:
         raise ValueError(f"not well-formed XML: {exc}") from None
     except ValueError as exc:  # defusedxml forbidden constructs derive from ValueError
         raise ValueError(f"forbidden XML construct: {type(exc).__name__}") from None
     return root
+
+
+def _find(element: Element, path: str) -> Element | None:
+    try:
+        return element.find(path)
+    except (SyntaxError, KeyError, ValueError, TypeError, IndexError):
+        raise FieldError("invalid element path in the blueprint") from None
+
+
+def _findall(element: Element, path: str) -> list[Element]:
+    try:
+        return element.findall(path)
+    except (SyntaxError, KeyError, ValueError, TypeError, IndexError):
+        raise ValueError("invalid element path in the blueprint") from None
 
 
 def _lookup(element: Element, mapping: FieldMapping) -> str | None:
@@ -36,7 +57,7 @@ def _lookup(element: Element, mapping: FieldMapping) -> str | None:
         assert mapping.attribute is not None
         return element.get(mapping.attribute)
     assert mapping.path is not None
-    child = element.find(mapping.path)
+    child = _find(element, mapping.path)
     return None if child is None else (child.text or "")
 
 
@@ -47,7 +68,7 @@ def _skipped(cond: Condition | None, element: Element) -> bool:
         raw = element.get(cond.attribute)
     else:
         assert cond.path is not None
-        child = element.find(cond.path)
+        child = _find(element, cond.path)
         raw = None if child is None else (child.text or "")
     if cond.is_empty is not None:
         return ((raw or "").strip() == "") == cond.is_empty
@@ -94,9 +115,17 @@ class XmlParser:
         for name, section in blueprint.sections():
             assert section.container is not None and section.records is not None
             number = 0
-            for container in root.findall(section.container):
+            try:
+                containers = _findall(root, section.container)
+            except ValueError as exc:
+                raise ValueError(f"{label}: [{name}] container: {exc}") from None
+            for container in containers:
                 shared: dict[str, Any] | None = None
-                for element in container.findall(section.records):
+                try:
+                    elements = _findall(container, section.records)
+                except ValueError as exc:
+                    raise ValueError(f"{label}: [{name}] records: {exc}") from None
+                for element in elements:
                     number += 1
                     if _skipped(section.skip_where, element):
                         continue
@@ -107,7 +136,12 @@ class XmlParser:
                         values = dict(shared)
                         for field_name, mapping in section.fields.items():
                             values[field_name] = self._value(field_name, mapping, element)
-                        getattr(result, name).append(build(name, values, key))
+                        record = build(name, values, key)
+                        getattr(result, name).append(record)
+                        if name == "positions":
+                            warning = asset_class_warning(label, number, values)
+                            if warning:
+                                result.warnings.append(warning)
                     except FieldError as exc:
                         raise ValueError(f"{label}: [{name}] record {number}: {exc}") from None
         result.account_identifiers = keys.identifiers()

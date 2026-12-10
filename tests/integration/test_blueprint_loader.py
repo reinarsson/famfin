@@ -255,7 +255,7 @@ def test_detection_failures_have_reasons(bank_bp: Path, broker_bp: Path, tmp_pat
     empty = BlueprintLoader([])
     assert empty.detect_with_reason(tmp_path / "x.csv") == (
         None,
-        "no blueprints are available to match x.csv",
+        "no blueprints are available to match this file",
     )
     assert loader.detect(write(tmp_path, "ok.csv", bp_samples.BANK_CSV, "latin-1")) is not None
     assert loader.detect(write(tmp_path, "ok.xml", bp_samples.BROKER_XML)) is not None
@@ -268,7 +268,7 @@ def test_detection_decode_failure_and_ambiguity(bdir: Path, tmp_path: Path) -> N
     sample = write(tmp_path, "s.csv", bp_samples.BANK_CSV, "latin-1")
     bp, reason = loader.detect_with_reason(sample)
     assert bp is None
-    assert reason == "ambiguous: s.csv matches several blueprints (first-csv, second-csv)"
+    assert reason == "ambiguous: this file matches several blueprints (first-csv, second-csv)"
     utf8 = bp_samples.BANK_TOML.replace('encoding = "latin-1"', 'encoding = "utf-8"')
     write(bdir, "first-csv@1.toml", utf8.replace("example-bank-csv", "first-csv"))
     write(bdir, "second-csv@1.toml", utf8.replace("example-bank-csv", "second-csv"))

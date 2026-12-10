@@ -75,11 +75,11 @@ def test_delimited_example_parses_to_canonical(bank_bp: Path, tmp_path: Path) ->
         "warnings": [],
     }
     # Records carry the per-file key and empty ids; the raw identifier is only in the map.
-    assert result.account_identifiers == {"acct-1": "CH00 0000 0123"}
+    assert result.account_identifiers == {"acct-1": "FAKE-0123"}
     assert result.account_aliases == {}
     assert all(t.id == "" and t.fingerprint == "" and t.batch_id == "" for t in result.transactions)
     text = to_json(result)
-    assert "0000 0123" not in text and json.loads(text)["accounts"][0]["identifier"] == "****123"
+    assert "FAKE-0123" not in text and json.loads(text)["accounts"][0]["identifier"] == "****123"
 
 
 def test_xml_example_parses_multi_account_with_skipped_summary(
@@ -148,7 +148,7 @@ def test_canonical_output_is_deterministic_regardless_of_row_order(
 
 
 def test_mask() -> None:
-    assert mask("CH00 0000 0123") == "****123"
+    assert mask("FAKE-0123") == "****123"
     assert mask("ab") == "****"
 
 
@@ -343,9 +343,7 @@ def test_delimited_missing_column_and_undecodable_and_no_header(
     with pytest.raises(ValueError, match=r"\[transactions\] field amount: column not found"):
         parser.parse(write(tmp_path, "a.csv", "Date;Text;Account\n", "latin-1"), bp)
     bad = tmp_path / "b.csv"
-    bad.write_bytes(b"Date;Text\n" + b"")
-    utf = BlueprintLoader([bank_bp.parent]).newest("example-bank-csv")
-    utf.detect.encoding = "ascii"
+    utf = bp.model_copy(update={"detect": bp.detect.model_copy(update={"encoding": "ascii"})})
     bad.write_bytes(b"Date;\xe9\n")
     with pytest.raises(ValueError, match="cannot be decoded"):
         parser.parse(bad, utf)

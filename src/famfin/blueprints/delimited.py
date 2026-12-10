@@ -8,10 +8,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from famfin.blueprints.model import Blueprint, Condition, FieldMapping, Section
+from famfin.blueprints.model import Blueprint, Condition, FieldMapping, RecordType, Section
 from famfin.blueprints.records import (
     AccountKeys,
     FieldError,
+    asset_class_warning,
     build,
     clean,
     convert,
@@ -81,12 +82,16 @@ class DelimitedParser:
             raise ValueError(f"{label}: file has no header row")
         header = [cell.strip() for cell in rows[opts.header_row - 1]]
         first = opts.header_row + opts.skip_rows_after_header
+        while rows and all(cell.strip() == "" for cell in rows[-1]):
+            rows.pop()  # trailing empty rows are not footer rows
         last = len(rows) - opts.skip_footer_rows
         numbered = [(i + 1, rows[i]) for i in range(first, max(first, last)) if rows[i]]
         keys = AccountKeys(blueprint.account.alias)
         result = ParseResult()
         for name, section in blueprint.sections():
-            records = self._section(label, name, section, blueprint, header, numbered, keys)
+            records = self._section(
+                label, name, section, blueprint, header, numbered, keys, result.warnings
+            )
             getattr(result, name).extend(records)
         result.account_identifiers = keys.identifiers()
         result.account_aliases = keys.aliases()
@@ -96,12 +101,13 @@ class DelimitedParser:
     def _section(
         self,
         label: str,
-        name: str,
+        name: RecordType,
         section: Section,
         blueprint: Blueprint,
         header: list[str],
         numbered: list[tuple[int, list[str]]],
         keys: AccountKeys,
+        warnings: list[str],
     ) -> list[Any]:
         opts = blueprint.read_options
         index: dict[str, int] = {}
@@ -138,6 +144,10 @@ class DelimitedParser:
                     for field_name, mapping in section.fields.items()
                 }
                 record = build(name, values, key)
+                if name == "positions":
+                    warning = asset_class_warning(label, number, values)
+                    if warning:
+                        warnings.append(warning)
             except FieldError as exc:
                 raise ValueError(f"{label}: [{name}] row {number}: {exc}") from None
             out.append((key, number, record))

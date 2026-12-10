@@ -10,7 +10,13 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from famfin.blueprints.model import DATE_FIELDS, DECIMAL_FIELDS, REQUIRED_FIELDS, FieldMapping
+from famfin.blueprints.model import (
+    DATE_FIELDS,
+    DECIMAL_FIELDS,
+    REQUIRED_FIELDS,
+    FieldMapping,
+    RecordType,
+)
 from famfin.domain.model import (
     AssetClass,
     BalanceSnapshot,
@@ -155,15 +161,30 @@ class AccountKeys:
         return {key: self._alias for key in self._keys.values()}
 
 
-def asset_class(text: Any) -> AssetClass:
-    """Map an asset class string to the enum by value or name; unknown or empty gives OTHER."""
+def asset_class_or_none(text: Any) -> AssetClass | None:
+    """Map an asset class string to the enum by value or name; None if empty or unknown."""
     if not isinstance(text, str) or not text.strip():
-        return AssetClass.OTHER
+        return None
     token = text.strip().upper()
     for member in AssetClass:
         if token in (member.value, member.name):
             return member
-    return AssetClass.OTHER
+    return None
+
+
+def asset_class(text: Any) -> AssetClass:
+    """Map an asset class string to the enum by value or name; unknown or empty gives OTHER."""
+    return asset_class_or_none(text) or AssetClass.OTHER
+
+
+def asset_class_warning(label: str, number: int, values: dict[str, Any]) -> str | None:
+    """Return a warning when a mapped asset_class is empty or unknown (value not echoed)."""
+    if "asset_class" in values and asset_class_or_none(values["asset_class"]) is None:
+        return (
+            f"{label}: [positions] record {number}: field asset_class: "
+            "empty or unknown, mapped to OTHER"
+        )
+    return None
 
 
 def _currency(values: dict[str, Any]) -> str:
@@ -240,7 +261,9 @@ def make_position(values: dict[str, Any], key: str) -> PositionSnapshot:
     )
 
 
-def build(record_type: str, values: dict[str, Any], key: str) -> Any:
+def build(
+    record_type: RecordType, values: dict[str, Any], key: str
+) -> Transaction | BalanceSnapshot | PositionSnapshot:
     """Build the canonical record of *record_type* from converted values.
 
     Args:

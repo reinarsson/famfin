@@ -55,7 +55,16 @@ DECIMAL_FIELDS = frozenset(
     {"amount", "original_amount", "balance", "quantity", "price", "market_value", "cost_basis"}
 )
 
-_STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True)
+#: Simple ElementPath subset: tag names separated by "/", no predicates, wildcards or prefixes.
+PATH_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*(/[A-Za-z_][A-Za-z0-9_.\-]*)*$")
+
+_STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True, frozen=True)
+
+
+def _check_path(value: str | None) -> str | None:
+    if value is not None and not PATH_PATTERN.match(value):
+        raise ValueError("must be tag names separated by '/' (no predicates or wildcards)")
+    return value
 
 
 class BlueprintMeta(BaseModel):
@@ -97,6 +106,14 @@ class Detect(BaseModel):
     root_element: str | None = None
     required_paths: list[str] = []
 
+    @field_validator("root_element", "required_paths", mode="before")
+    @classmethod
+    def _check_paths(cls, value: object) -> object:
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str):
+                _check_path(item)
+        return value
+
     @field_validator("encoding")
     @classmethod
     def _check_encoding(cls, value: str) -> str:
@@ -117,6 +134,11 @@ class Condition(BaseModel):
     path: str | None = None
     equals: str | None = None
     is_empty: bool | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _check_path_field(cls, value: str | None) -> str | None:
+        return _check_path(value)
 
     @model_validator(mode="after")
     def _check(self) -> Condition:
@@ -157,6 +179,18 @@ class Read(BaseModel):
             raise ValueError("must be at most one character")
         return value
 
+    @model_validator(mode="after")
+    def _check(self) -> Read:
+        if self.delimiter == self.quotechar:
+            raise ValueError("delimiter and quotechar must differ")
+        if any(c in "\r\n" for c in self.delimiter + self.quotechar):
+            raise ValueError("delimiter and quotechar must not be line breaks")
+        if self.thousands_separator and self.thousands_separator == self.decimal_separator:
+            raise ValueError("thousands_separator and decimal_separator must differ")
+        if self.skip_rows_where is not None and self.skip_rows_where.column is None:
+            raise ValueError("skip_rows_where: use column")
+        return self
+
 
 class FieldMapping(BaseModel):
     """Maps one canonical field to the file: exactly one source kind."""
@@ -175,6 +209,11 @@ class FieldMapping(BaseModel):
     strip: bool = False
     default: str | None = None
     replace: dict[str, str] | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _check_path_field(cls, value: str | None) -> str | None:
+        return _check_path(value)
 
     @model_validator(mode="after")
     def _check(self) -> FieldMapping:
@@ -214,6 +253,11 @@ class Account(BaseModel):
     container: str | None = None
     alias: str | None = None
 
+    @field_validator("container")
+    @classmethod
+    def _check_container(cls, value: str | None) -> str | None:
+        return _check_path(value)
+
     @model_validator(mode="after")
     def _check(self) -> Account:
         if sum(x is not None for x in (self.column, self.attribute, self.alias)) != 1:
@@ -234,6 +278,11 @@ class Section(BaseModel):
     container_fields: dict[str, FieldMapping] = {}
     skip_where: Condition | None = None
     take: Literal["last_row_per_day", "last_row"] | None = None
+
+    @field_validator("container", "records")
+    @classmethod
+    def _check_paths(cls, value: str | None) -> str | None:
+        return _check_path(value)
 
 
 class Validate(BaseModel):
@@ -286,14 +335,14 @@ class Blueprint(BaseModel):
         """The ``[read]`` section, or its defaults when absent."""
         return self.read or Read()
 
-    def section(self, record_type: str) -> Section | None:
+    def section(self, record_type: RecordType) -> Section | None:
         """Return the section for *record_type* ('transactions', 'balances', 'positions')."""
         found: Section | None = getattr(self, record_type)
         return found
 
-    def sections(self) -> list[tuple[str, Section]]:
+    def sections(self) -> list[tuple[RecordType, Section]]:
         """Return the sections present, in ``produces`` order."""
-        out: list[tuple[str, Section]] = []
+        out: list[tuple[RecordType, Section]] = []
         for name in self.blueprint.produces:
             sec = self.section(name)
             if sec is not None:
@@ -311,12 +360,22 @@ class Blueprint(BaseModel):
         problems: list[str] = []
         kind = self.kind
         produces = set(self.blueprint.produces)
-        for name in ("transactions", "balances", "positions"):
+        names: tuple[RecordType, ...] = ("transactions", "balances", "positions")
+        for name in names:
             present = self.section(name) is not None
             if name in produces and not present:
                 problems.append(f"[{name}] section: required because it is listed in produces")
             if present and name not in produces:
                 problems.append(f"[{name}] section: present but not listed in produces")
+        rules = self.validation
+        if rules.balance_continuity:
+            if self.transactions is None or self.balances is None:
+                problems.append("[validate] balance_continuity: needs transactions and balances")
+            elif self.balances.take is None:
+                problems.append(
+                    "[validate] balance_continuity: requires take on [balances] "
+                    "(file order must be oldest first)"
+                )
         self._check_kind(kind, problems)
         for name, sec in self.sections():
             self._check_section(name, sec, kind, problems)

@@ -1,5 +1,7 @@
 """Fictional blueprints (the docs/blueprints.md examples) and inputs for blueprint tests."""
 
+from pathlib import Path
+
 BANK_TOML = """
 [blueprint]
 id = "example-bank-csv"
@@ -51,9 +53,9 @@ balance_continuity = true
 
 BANK_CSV = (
     "Date;Text;Debit;Credit;Balance;Reference;Value date;Account\n"
-    "01.03.2024;Großmarkt Müller ;45.50;;1'954.50;R1;01.03.2024;CH00 0000 0123\n"
-    "01.03.2024;Kiosk;4.50;;1'950.00;;;CH00 0000 0123\n"
-    "04.03.2024;Salary;;3'000.00;4'950.00;R2;04.03.2024;CH00 0000 0123\n"
+    "01.03.2024;Großmarkt Müller ;45.50;;1'954.50;R1;01.03.2024;FAKE-0123\n"
+    "01.03.2024;Kiosk;4.50;;1'950.00;;;FAKE-0123\n"
+    "04.03.2024;Salary;;3'000.00;4'950.00;R2;04.03.2024;FAKE-0123\n"
     ";;;;;;;\n"
 )
 
@@ -136,7 +138,7 @@ BROKER_XML = (
 )
 
 
-def write(directory, name: str, text: str, encoding: str = "utf-8"):  # type: ignore[no-untyped-def]
+def write(directory: Path, name: str, text: str, encoding: str = "utf-8") -> Path:
     """Write *text* to directory/name with *encoding* and return the path."""
     path = directory / name
     path.write_bytes(text.encode(encoding))

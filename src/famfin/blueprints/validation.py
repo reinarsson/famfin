@@ -54,8 +54,11 @@ def _missing(value: Any) -> bool:
 def _continuity_breaks(result: ParseResult) -> dict[str, int]:
     """Return account key -> number of balance intervals that do not add up."""
     balances: dict[str, list[Any]] = defaultdict(list)
+    last: dict[tuple[str, date], Any] = {}
     for bal in result.balances:
-        balances[bal.account_id].append(bal)
+        last[(bal.account_id, bal.as_of)] = bal  # the last balance per (account, day) wins
+    for (account, _), bal in last.items():
+        balances[account].append(bal)
     transactions: dict[str, list[Any]] = defaultdict(list)
     for txn in result.transactions:
         transactions[txn.account_id].append(txn)

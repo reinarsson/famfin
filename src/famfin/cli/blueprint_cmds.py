@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import json
-import os
-import tomllib
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from platformdirs import user_data_dir
 
 from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
 from famfin.blueprints.model import Blueprint
 from famfin.blueprints.xml import XmlParser
+from famfin.cli.home_cmds import open_home
 
 DirOption = Annotated[
     list[Path] | None,
@@ -23,36 +21,41 @@ DirOption = Annotated[
 ]
 
 
-def _home() -> Path:
-    env = os.environ.get("FAMFIN_HOME")
-    return Path(env) if env else Path(user_data_dir("famfin", appauthor=False))
+def configured_dirs(extra: list[Path] | None) -> tuple[list[Path], list[str]]:
+    """Return blueprint directories (configured, then *extra*) and configuration problems.
 
-
-def configured_dirs(extra: list[Path] | None) -> list[Path]:
-    """Return blueprint directories: ``blueprint_dirs`` from the home config, then *extra*.
-
-    Only the ``blueprint_dirs`` key of ``<home>/config/famfin.toml`` is read.
+    Uses the famfin home and ``FamfinConfig.blueprint_dirs``. A missing home or ``famfin.toml``
+    is not a problem (a note is printed and only built-ins plus *extra* are used); an invalid
+    config, a home inside a git tree, or a configured directory that does not exist is.
 
     Args:
         extra: Directories given with ``--dir``.
     """
     dirs: list[Path] = []
-    config = _home() / "config" / "famfin.toml"
-    if config.is_file():
-        try:
-            data = tomllib.loads(config.read_text(encoding="utf-8"))
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-            typer.echo("famfin.toml could not be read; ignoring its blueprint_dirs.", err=True)
-            data = {}
-        raw = data.get("blueprint_dirs", [])
-        if isinstance(raw, list):
-            dirs.extend(Path(str(item)).expanduser() for item in raw)
+    problems: list[str] = []
+    try:
+        home = open_home()
+        if (home.root / "config" / "famfin.toml").is_file():
+            dirs.extend(home.config().blueprint_dirs)
+        else:
+            typer.echo(
+                "note: no famfin.toml in the famfin home; using built-ins and --dir only.",
+                err=True,
+            )
+    except (ValueError, OSError) as exc:
+        problems.append(f"config: {exc}")
+    for directory in dirs:
+        if not directory.is_dir():
+            problems.append(f"config: blueprint directory does not exist: {directory}")
     dirs.extend(extra or [])
-    return dirs
+    return dirs, problems
 
 
 def _loader(extra: list[Path] | None) -> BlueprintLoader:
-    loader = BlueprintLoader(configured_dirs(extra), strict=False)
+    dirs, problems = configured_dirs(extra)
+    for line in problems:
+        typer.echo(f"warning: {line}", err=True)
+    loader = BlueprintLoader(dirs, strict=False)
     for line in loader.errors:
         typer.echo(line, err=True)
     return loader
@@ -80,9 +83,11 @@ def blueprints_list(dir_: DirOption = None) -> None:
 
 def blueprints_validate(dir_: DirOption = None) -> None:
     """Validate all blueprints against the schema."""
-    loader = BlueprintLoader(configured_dirs(dir_), strict=False)
-    if loader.errors:
-        for line in loader.errors:
+    dirs, problems = configured_dirs(dir_)
+    loader = BlueprintLoader(dirs, strict=False)
+    errors = [*problems, *loader.errors]
+    if errors:
+        for line in errors:
             typer.echo(line, err=True)
         raise typer.Exit(1)
     typer.echo(f"{len(loader.list_blueprints())} blueprint(s) valid.")

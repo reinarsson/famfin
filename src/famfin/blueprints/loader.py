@@ -199,10 +199,10 @@ class BlueprintLoader:
             return matched[0], ""
         if matched:
             ids = ", ".join(sorted(b.id for b in matched))
-            return None, f"ambiguous: {path.name} matches several blueprints ({ids})"
+            return None, f"ambiguous: this file matches several blueprints ({ids})"
         if not why:
-            return None, f"no blueprints are available to match {path.name}"
-        return None, f"no blueprint matches {path.name}: " + "; ".join(why)
+            return None, "no blueprints are available to match this file"
+        return None, "no blueprint matches this file: " + "; ".join(why)
 
 
 def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
@@ -221,16 +221,16 @@ def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
         if not det.header_contains:
             return None
         opts = blueprint.read_options
-        reader = csv.reader(
-            io.StringIO(text, newline=""), delimiter=opts.delimiter, quotechar=opts.quotechar
-        )
         header: list[str] = []
         try:
+            reader = csv.reader(
+                io.StringIO(text, newline=""), delimiter=opts.delimiter, quotechar=opts.quotechar
+            )
             for number, row in enumerate(reader, start=1):
                 if number == opts.header_row:
                     header = [cell.strip() for cell in row]
                     break
-        except csv.Error:
+        except (csv.Error, ValueError, TypeError):
             return "not a readable delimited file"
         if not all(wanted in header for wanted in det.header_contains):
             return "header lacks the expected columns"
@@ -241,7 +241,10 @@ def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
         return "not readable as XML"
     if root.tag != det.root_element:
         return "root element differs"
-    for required in det.required_paths:
-        if root.find(required) is None:
-            return "a required path is missing"
+    try:
+        for required in det.required_paths:
+            if root.find(required) is None:
+                return "a required path is missing"
+    except (SyntaxError, KeyError, ValueError, TypeError, IndexError):
+        return "invalid element path in the blueprint"
     return None
