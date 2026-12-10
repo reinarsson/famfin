@@ -1,0 +1,11 @@
+# Other sources: payment accounts, receipts, reference data. One table per source.
+# [example-payment]
+# name = "Example Payment Account"
+# country = "GB"
+# blueprints = ["example-payment-csv"]
+#
+# [[example-payment.accounts]]
+# alias = "Payment account"
+# owner = "me"
+# currency = "GBP"
+# match = "3456"   # identifier suffix only, never the full number

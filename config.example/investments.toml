@@ -1,0 +1,11 @@
+# Investment accounts and brokers. One table per source, keyed by an id you choose.
+# [example-broker]
+# name = "Example Broker"
+# country = "US"
+# blueprints = ["example-broker-xml"]
+#
+# [[example-broker.accounts]]
+# alias = "Brokerage account"
+# owner = "me"
+# currency = "USD"
+# match = "9012"   # identifier suffix only, never the full number

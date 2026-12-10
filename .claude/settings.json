@@ -1,0 +1,46 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash scripts/agent_pr.sh *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git checkout -b *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(pytest *)",
+      "Bash(ruff *)",
+      "Bash(mypy *)",
+      "Bash(pre-commit run *)",
+      "Bash(uv sync*)",
+      "Bash(uv run *)"
+    ],
+    "deny": [
+      "Read(./.env*)",
+      "Read(~/AppData/Local/famfin/**)",
+      "Read(~/.secrets/**)",
+      "Bash(git push *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *rulesets*)",
+      "Bash(git add private*)",
+      "Bash(git add -f *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/famfin-home-guard.sh\""},
+          {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-pr-checks.sh\"", "timeout": 900}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [{"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/format.sh\""}]
+      }
+    ]
+  }
+}

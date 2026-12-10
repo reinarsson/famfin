@@ -1,0 +1,10 @@
+# famfin global settings. The real copy lives in your famfin home (famfin init creates it), never in the repo.
+schema_version = 1
+base_currency = "CHF"
+
+# Folders with institution-specific blueprints, for example the repo's private/blueprints.
+blueprint_dirs = []
+
+[household]
+# Short ids used as `owner` on accounts.
+members = ["me"]
