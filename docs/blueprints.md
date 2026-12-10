@@ -42,6 +42,11 @@ Each canonical field maps to exactly one of:
 | `{ debit_column = "A", credit_column = "B" }` | Amount split over two columns; debit becomes negative |
 | `{ column = "Amount", sign = "invert" }` | Signed amount with the opposite sign convention |
 
+A debit/credit pair yields `credit - debit`, using the absolute value of each cell, so a debit
+is always negative; an empty cell counts as zero, and both empty is an error unless `optional`.
+`sign = "invert"` is applied afterwards. Numbers are read with the `[read]` separators (XML:
+plain `.` decimals).
+
 Optional keys on any mapping: `optional = true`, `date_format`, `strip`, `default`,
 `replace = { "from" = "to" }`.
 
@@ -51,6 +56,46 @@ Canonical fields per record type (see `docs/SPEC.md`, canonical model):
 - balances: `as_of`, `balance`, `currency`
 - positions: `as_of`, `symbol`, `isin`, `asset_class`, `currency`, `quantity`, `price`,
   `market_value`, `cost_basis`
+
+Required canonical fields per record type (a mapping may use `optional = true`, but the field
+must be mapped, in `fields` or, for XML, `container_fields`):
+- transactions: `booking_date`, `amount`, `currency` (`value_date` defaults to `booking_date`;
+  `original_amount` needs `original_currency`)
+- balances: `as_of`, `balance`, `currency`
+- positions: `as_of`, `symbol`, `currency`, `quantity`, `price`, `market_value`
+
+An unknown or empty `asset_class` becomes `OTHER` and adds a warning (no value is echoed).
+
+### XML containers and paths
+
+Each XML section names a `container` and `records`. With an attribute account, every section's
+`container` must equal `[account] container`. Paths (`required_paths`, `container`, `records`,
+`path`) use a simple subset: tag names separated by `/`, no predicates, wildcards or prefixes;
+containers and `required_paths` are relative to the root element, `records` and `path` to their
+container or record. DTDs are forbidden.
+
+### Conditions and `take`
+
+`skip_where` and `skip_rows_where` take a single condition: one of `column`, `attribute`,
+`path`, and one of `equals` or `is_empty`. `skip_rows_where` needs `column`. Trailing empty rows
+are dropped before `skip_footer_rows` applies.
+
+`take` (delimited balances) assumes chronological file order, oldest first: `last_row_per_day`
+keeps the last row of each account and day, `last_row` the last row of each account.
+`balance_continuity = true` requires `take` on `[balances]` (and both transactions and balances).
+
+### Detection
+
+Detection tries the newest version of each id first. If two different ids match, the file is
+ambiguous and no blueprint is used; the reason names the ids but never the file name or content.
+
+### Canonical output
+
+`blueprints test` prints, and `expected.json` stores, one JSON document: `accounts`
+(`{key, identifier}` with the identifier masked as `****` plus its last 3 characters, or
+`{key, alias}`), `transactions`, `balances`, `positions` (fields as listed above, plus
+`account` = the per-file key such as `acct-1`) and `warnings`. Numbers are strings, dates
+ISO 8601, rows sorted, missing optional values `null`. Raw identifiers never appear.
 
 ## Example: delimited export (fictional bank)
 

@@ -18,18 +18,28 @@ if TYPE_CHECKING:
 class ParseResult:
     """Output of a Parser.parse call: the records extracted from one file.
 
+    A file may hold several accounts. Records carry a per-file account key in ``account_id``
+    (``"acct-1"``, ``"acct-2"``, in order of first appearance); the import service resolves each
+    key to a configured Account and rebuilds the records with the real account id. Parsers leave
+    ``id``, ``fingerprint`` and ``batch_id`` as empty strings.
+
     Args:
         transactions: Transaction rows, in file order.
         balances: Balance snapshots.
         positions: Position snapshots.
-        account_identifier: Raw identifier string from the file (matched by suffix in config).
+        account_identifiers: Per-file account key -> raw identifier read from the file (matched
+            by suffix against the configured ``match``). Never persist, log or print unmasked.
+        account_aliases: Per-file account key -> fixed alias, for blueprints whose ``[account]``
+            declares ``alias`` (the export is always one account). A key appears in exactly one
+            of ``account_identifiers`` and ``account_aliases``.
         warnings: Non-fatal issues found during parsing.
     """
 
     transactions: list[Transaction] = field(default_factory=list)
     balances: list[BalanceSnapshot] = field(default_factory=list)
     positions: list[PositionSnapshot] = field(default_factory=list)
-    account_identifier: str = ""
+    account_identifiers: dict[str, str] = field(default_factory=dict)
+    account_aliases: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
