@@ -27,7 +27,7 @@ def test_schema_version_and_reopen(tmp_path: Path) -> None:
     SqliteLedgerRepository(path)
     SqliteLedgerRepository(path)
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
         conn.execute("PRAGMA user_version = 99")
         conn.commit()
     with pytest.raises(RuntimeError, match="newer"):
@@ -36,13 +36,13 @@ def test_schema_version_and_reopen(tmp_path: Path) -> None:
 
 def test_batch_identity_and_listing(repo: SqliteLedgerRepository) -> None:
     assert not repo.batch_exists("a" * 64, "demo-csv", 1)
-    repo.save_batch(batch(1), [], [], [], [ACCOUNT])
+    repo.save_batch(batch(1), [], [], [], [ACCOUNT], rates=[])
     assert repo.batch_exists("a" * 64, "demo-csv", 1)
     assert not repo.batch_exists("a" * 64, "demo-csv", 2)
     assert not repo.batch_exists("b" * 64, "demo-csv", 1)
     with pytest.raises(LedgerError):
-        repo.save_batch(replace(batch(2), id="other"), [], [], [], [ACCOUNT])
-    repo.save_batch(batch(3, sha="c" * 64), [], [], [], [ACCOUNT])
+        repo.save_batch(replace(batch(2), id="other"), [], [], [], [ACCOUNT], rates=[])
+    repo.save_batch(batch(3, sha="c" * 64), [], [], [], [ACCOUNT], rates=[])
     listed = repo.list_batches()
     assert [b.id for b in listed] == ["b3", "b1"]
     assert listed[1].counts == {"positions": 1}
@@ -51,7 +51,9 @@ def test_batch_identity_and_listing(repo: SqliteLedgerRepository) -> None:
 
 
 def test_decimal_round_trip_exact(repo: SqliteLedgerRepository, db: Path) -> None:
-    repo.save_batch(batch(1), [txn("f1")], [bal("1000.10")], [pos("0.1000000001")], [ACCOUNT])
+    repo.save_batch(
+        batch(1), [txn("f1")], [bal("1000.10")], [pos("0.1000000001")], [ACCOUNT], rates=[]
+    )
     [p] = repo.get_positions()
     assert p.quantity == Decimal("0.1000000001")
     assert p.price.amount == Decimal("1.123456789")
@@ -65,13 +67,15 @@ def test_decimal_round_trip_exact(repo: SqliteLedgerRepository, db: Path) -> Non
 
 
 def test_null_cost_basis(repo: SqliteLedgerRepository) -> None:
-    repo.save_batch(batch(1), [], [], [replace(pos("1"), cost_basis=None)], [ACCOUNT])
+    repo.save_batch(batch(1), [], [], [replace(pos("1"), cost_basis=None)], [ACCOUNT], rates=[])
     assert repo.get_positions()[0].cost_basis is None
 
 
 def test_transactions_deduplicated_by_fingerprint(repo: SqliteLedgerRepository, db: Path) -> None:
-    repo.save_batch(batch(1), [txn("f1"), txn("f2")], [], [], [ACCOUNT])
-    repo.save_batch(batch(2, sha="c" * 64), [txn("f2", "b2"), txn("f3", "b2")], [], [], [ACCOUNT])
+    repo.save_batch(batch(1), [txn("f1"), txn("f2")], [], [], [ACCOUNT], rates=[])
+    repo.save_batch(
+        batch(2, sha="c" * 64), [txn("f2", "b2"), txn("f3", "b2")], [], [], [ACCOUNT], rates=[]
+    )
     assert stored_fingerprints(db) == {"f1", "f2", "f3"}
 
 
@@ -83,8 +87,9 @@ def test_position_snapshot_replaced_by_newer_batch(repo: SqliteLedgerRepository)
         [],
         [pos("1"), pos("5", symbol="XYZ"), pos("7", day=other_day, symbol="OLD")],
         [ACCOUNT],
+        rates=[],
     )
-    repo.save_batch(batch(2, sha="c" * 64), [], [], [pos("2", "b2")], [ACCOUNT])
+    repo.save_batch(batch(2, sha="c" * 64), [], [], [pos("2", "b2")], [ACCOUNT], rates=[])
     by_symbol = {p.instrument.symbol: p for p in repo.get_positions()}
     assert set(by_symbol) == {"ABC"}  # XYZ is absent from the newer snapshot: gone
     assert by_symbol["ABC"].quantity == Decimal("2")
@@ -97,7 +102,7 @@ def test_same_symbol_different_isin_are_distinct(repo: SqliteLedgerRepository) -
     first = pos("1")
     second = replace(pos("2"), instrument=replace(first.instrument, isin="YY1111111111"))
     no_isin = replace(pos("3"), instrument=replace(first.instrument, isin=None))
-    repo.save_batch(batch(1), [], [], [first, second, no_isin], [ACCOUNT])
+    repo.save_batch(batch(1), [], [], [first, second, no_isin], [ACCOUNT], rates=[])
     got = {p.instrument.isin: p.quantity for p in repo.get_positions()}
     assert got == {"XX0000000000": 1, "YY1111111111": 2, None: 3}
 
@@ -105,26 +110,26 @@ def test_same_symbol_different_isin_are_distinct(repo: SqliteLedgerRepository) -
 def test_other_constraint_errors_are_not_swallowed(repo: SqliteLedgerRepository) -> None:
     clash = replace(txn("f2"), fingerprint="f2", id="t-f1")  # same primary key as f1
     with pytest.raises(LedgerError):
-        repo.save_batch(batch(1), [txn("f1"), clash], [], [], [ACCOUNT])
+        repo.save_batch(batch(1), [txn("f1"), clash], [], [], [ACCOUNT], rates=[])
     assert repo.list_batches() == []
 
 
 def test_naive_imported_at_rejected_and_offsets_normalised(repo: SqliteLedgerRepository) -> None:
     naive = replace(batch(1), imported_at=datetime(2025, 2, 1, 12, 0))
     with pytest.raises(ValueError, match="timezone-aware"):
-        repo.save_batch(naive, [], [], [], [ACCOUNT])
+        repo.save_batch(naive, [], [], [], [ACCOUNT], rates=[])
     plus5 = timezone(timedelta(hours=5))
     early = replace(batch(1), imported_at=datetime(2025, 2, 1, 14, 0, tzinfo=plus5))  # 09:00Z
     late = replace(batch(2, sha="c" * 64), imported_at=datetime(2025, 2, 1, 10, 0, tzinfo=UTC))
-    repo.save_batch(early, [], [], [], [ACCOUNT])
-    repo.save_batch(late, [], [], [], [ACCOUNT])
+    repo.save_batch(early, [], [], [], [ACCOUNT], rates=[])
+    repo.save_batch(late, [], [], [], [ACCOUNT], rates=[])
     assert [b.id for b in repo.list_batches()] == ["b2", "b1"]
     assert repo.list_batches()[1].imported_at == datetime(2025, 2, 1, 9, 0, tzinfo=UTC)
 
 
 def test_balance_snapshot_replaced(repo: SqliteLedgerRepository, db: Path) -> None:
-    repo.save_batch(batch(1), [], [bal("1")], [], [ACCOUNT])
-    repo.save_batch(batch(2, sha="c" * 64), [], [bal("2", "b2")], [], [ACCOUNT])
+    repo.save_batch(batch(1), [], [bal("1")], [], [ACCOUNT], rates=[])
+    repo.save_batch(batch(2, sha="c" * 64), [], [bal("2", "b2")], [], [ACCOUNT], rates=[])
     with closing(sqlite3.connect(db)) as conn:
         rows = conn.execute("SELECT amount, batch_id FROM balances").fetchall()
     assert rows == [("2", "b2")]
@@ -134,6 +139,7 @@ def test_balance_snapshot_replaced(repo: SqliteLedgerRepository, db: Path) -> No
         [replace(bal("9", "b3"), balance=Money(Decimal("9"), "USD"))],
         [],
         [ACCOUNT],
+        rates=[],
     )
     with closing(sqlite3.connect(db)) as conn:
         rows = conn.execute("SELECT amount, currency FROM balances").fetchall()
@@ -149,6 +155,7 @@ def test_get_positions_latest_and_filters(repo: SqliteLedgerRepository) -> None:
         [],
         [pos("1", day=old), pos("2", day=new), replace(pos("3", day=old), account_id=other.id)],
         [ACCOUNT, other],
+        rates=[],
     )
     latest = {(p.account_id, p.as_of) for p in repo.get_positions()}
     assert latest == {(ACCOUNT.id, new), (other.id, old)}
@@ -160,7 +167,7 @@ def test_get_positions_latest_and_filters(repo: SqliteLedgerRepository) -> None:
 def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository, db: Path) -> None:
     broken = replace(pos("1"), account_id="not-an-account")
     with pytest.raises(LedgerError):
-        repo.save_batch(batch(1), [txn("f1")], [bal("1")], [broken], [ACCOUNT])
+        repo.save_batch(batch(1), [txn("f1")], [bal("1")], [broken], [ACCOUNT], rates=[])
     assert repo.list_batches() == []
     assert repo.accounts() == []
     assert stored_fingerprints(db) == set()
@@ -201,8 +208,8 @@ def test_batches_list_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     assert "No batches" in result.output
 
     repo = SqliteLedgerRepository(tmp_path / "home" / "data" / "famfin.db")
-    repo.save_batch(batch(1), [], [], [], [ACCOUNT])
-    repo.save_batch(batch(2, sha="c" * 64), [], [], [], [ACCOUNT])
+    repo.save_batch(batch(1), [], [], [], [ACCOUNT], rates=[])
+    repo.save_batch(batch(2, sha="c" * 64), [], [], [], [ACCOUNT], rates=[])
     result = runner.invoke(app, ["batches", "list"])
     assert result.exit_code == 0
     assert "demo-csv@1" in result.output

@@ -119,8 +119,8 @@ Identity rules:
 - FX rates are unique per (as_of, from_currency, to_currency) and are not tied to an account. A
   newer import replaces the stored rate (upsert). Within one file identical duplicates collapse
   (multi-statement files repeat the table); two different rates for the same key fail the file,
-  the reason naming the pair and date, never the rate. `rate` must be greater than 0 and
-  currencies are 3 letters, uppercased.
+  the reason naming the pair and date, never the rate. `rate` must be greater than 0,
+  currencies are 3 letters, uppercased, and from and to must differ.
 - In v0.3 only blueprint exports supply rates. v0.4 (dedicated FX sources) adds a source
   priority so the stored result does not depend on import order.
 
@@ -246,7 +246,10 @@ Details:
 - Transactions get an occurrence counter per identical (account, booking date, amount and
   currency, normalized description) in file order, so genuine same-day duplicates are kept while rows
   already stored by an overlapping export are dropped. The count of skipped rows is a batch warning.
-- Rates in a file are upserted by (as_of, from_currency, to_currency).
+- Rates in a file are upserted by (as_of, from_currency, to_currency); the batch stores the number
+  of rates written (inserted or updated). A file without accounts (rates only) is archived under
+  the blueprint's declared source if it is a candidate, else the only candidate source; with
+  several candidates the file fails.
 - Positions and balances in a file replace the stored snapshot of each (account, as_of) they
   contain.
 - `famfin show positions --date D` shows, per account, the latest snapshot on or before D.

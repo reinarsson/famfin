@@ -3,11 +3,18 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from famfin.domain.model import Account, BalanceSnapshot, ImportBatch, PositionSnapshot, Transaction
+from famfin.domain.model import (
+    Account,
+    BalanceSnapshot,
+    FxQuote,
+    FxRate,
+    ImportBatch,
+    PositionSnapshot,
+    Transaction,
+)
 
 if TYPE_CHECKING:
     from famfin.blueprints.model import Blueprint
@@ -32,6 +39,7 @@ class ParseResult:
     transactions: list[Transaction] = field(default_factory=list)
     balances: list[BalanceSnapshot] = field(default_factory=list)
     positions: list[PositionSnapshot] = field(default_factory=list)
+    rates: list[FxRate] = field(default_factory=list)
     # Raw identifiers per file key are never logged, printed or stored, only masked; see
     # docs/SPEC.md S5 and "Import flow".
     account_identifiers: dict[str, str] = field(default_factory=dict)
@@ -81,6 +89,8 @@ class LedgerRepository(Protocol):
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
+        *,
+        rates: list[FxRate],
     ) -> SaveResult: ...
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool: ...
@@ -95,6 +105,10 @@ class LedgerRepository(Protocol):
 
     def accounts(self) -> list[Account]: ...
 
+    def latest_rate(
+        self, from_currency: str, to_currency: str, on_or_before: date
+    ) -> FxRate | None: ...
+
 
 class AccountResolver(Protocol):
     """Resolves raw account identifiers from an export to configured Accounts."""
@@ -106,7 +120,15 @@ class AccountResolver(Protocol):
     def resolve_alias(self, source_ids: Sequence[str], alias: str) -> Account | None: ...
 
 
+class RateLookup(Protocol):
+    """The one ledger query that currency conversion needs."""
+
+    def latest_rate(
+        self, from_currency: str, to_currency: str, on_or_before: date
+    ) -> FxRate | None: ...
+
+
 class FxRates(Protocol):
     """Access to historical foreign-exchange rates."""
 
-    def rate(self, from_currency: str, to_currency: str, as_of: date) -> Decimal | None: ...
+    def rate(self, from_currency: str, to_currency: str, as_of: date) -> FxQuote | None: ...

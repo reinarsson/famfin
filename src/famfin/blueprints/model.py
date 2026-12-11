@@ -6,7 +6,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-RecordType = Literal["transactions", "balances", "positions"]
+RecordType = Literal["transactions", "balances", "positions", "rates"]
+
+#: Every record type, in the order sections are read.
+RECORD_TYPES: tuple[RecordType, ...] = ("transactions", "balances", "positions", "rates")
 
 ID_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -35,6 +38,7 @@ CANONICAL_FIELDS: dict[str, tuple[str, ...]] = {
         "market_value",
         "cost_basis",
     ),
+    "rates": ("as_of", "from_currency", "to_currency", "rate"),
 }
 
 #: Canonical fields every blueprint must map for a record type.
@@ -42,11 +46,21 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "transactions": ("booking_date", "amount", "currency"),
     "balances": ("as_of", "balance", "currency"),
     "positions": ("as_of", "symbol", "currency", "quantity", "price", "market_value"),
+    "rates": ("as_of", "from_currency", "to_currency", "rate"),
 }
 
 DATE_FIELDS = frozenset({"booking_date", "value_date", "as_of"})
 DECIMAL_FIELDS = frozenset(
-    {"amount", "original_amount", "balance", "quantity", "price", "market_value", "cost_basis"}
+    {
+        "amount",
+        "original_amount",
+        "balance",
+        "quantity",
+        "price",
+        "market_value",
+        "cost_basis",
+        "rate",
+    }
 )
 
 #: Simple ElementPath subset: tag names separated by "/", no predicates, wildcards or prefixes.
@@ -262,7 +276,7 @@ class Account(BaseModel):
 
 
 class Section(BaseModel):
-    """One record-type section: ``[transactions]``, ``[balances]`` or ``[positions]``."""
+    """One record-type section, for example ``[transactions]`` or ``[rates]``."""
 
     model_config = _STRICT
 
@@ -302,6 +316,7 @@ class Blueprint(BaseModel):
     transactions: Section | None = None
     balances: Section | None = None
     positions: Section | None = None
+    rates: Section | None = None
     validation: Annotated[Validate, Field(alias="validate")] = Validate()
 
     @property
@@ -347,8 +362,7 @@ class Blueprint(BaseModel):
         problems: list[str] = []
         kind = self.kind
         produces = set(self.blueprint.produces)
-        names: tuple[RecordType, ...] = ("transactions", "balances", "positions")
-        for name in names:
+        for name in RECORD_TYPES:
             present = self.section(name) is not None
             if name in produces and not present:
                 problems.append(f"[{name}] section: required because it is listed in produces")
@@ -415,7 +429,7 @@ class Blueprint(BaseModel):
             if sec.skip_where and sec.skip_where.column is not None:
                 problems.append(f"[{name}] skip_where: use attribute or path for kind xml")
             acc = self.account
-            if acc.attribute is not None and sec.container != acc.container:
+            if name != "rates" and acc.attribute is not None and sec.container != acc.container:
                 problems.append(f"[{name}] container: must equal [account] container")
         canonical = CANONICAL_FIELDS[name]
         allowed_sources = (

@@ -12,6 +12,7 @@ from famfin.blueprints.records import (
     FieldError,
     asset_class_warning,
     build,
+    build_rate,
     clean,
     convert,
     parse_decimal,
@@ -110,12 +111,12 @@ class DelimitedParser:
             ):
                 continue
             try:
-                key = self._key(blueprint, index, row, keys)
+                key = "" if name == "rates" else self._key(blueprint, index, row, keys)
                 values = {
                     field_name: _value(field_name, mapping, index, row, blueprint)
                     for field_name, mapping in section.fields.items()
                 }
-                record = build(name, values, key)
+                record = build_rate(values) if name == "rates" else build(name, values, key)
                 if name == "positions":
                     warning = asset_class_warning(label, number, values)
                     if warning:
