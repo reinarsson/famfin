@@ -136,6 +136,8 @@ A blueprint may produce a `rates` record type (as_of, from_currency, to_currency
   date.
 - A missing rate leaves the converted value empty, adds a warning naming the currency pair and
   date, and marks the total as incomplete. It is never dropped silently and never treated as 1.
+- Reports convert each snapshot at its own `as_of` date; an unconverted amount is excluded from
+  the total and every breakdown.
 
 ### Planned model changes (v0.4): transaction types
 
@@ -291,6 +293,12 @@ Local web pages, read-only on the ledger.
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the
   warnings are listed on the page.
+- Each snapshot is converted at its own `as_of` date, so a stale account keeps the rate of its
+  snapshot date. An amount without a rate is excluded from the total and from every breakdown.
+- A broker or account with balances in several currencies shows one cash row per currency.
+- "Age of the latest import" is the time since the newest batch that wrote rows (transactions,
+  balances or positions) for the account; a re-import whose rows were all skipped as duplicates
+  does not count.
 - Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (date,
   value), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
 

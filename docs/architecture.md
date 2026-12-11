@@ -67,7 +67,7 @@ flowchart TB
         dedup["Deduplicator<br/>fingerprints for transactions"]
         processors["Processors · v0.4+<br/>transfers · categories · receipts"]
         approval["ApprovalService<br/>blueprints approve"]
-        reports["ReportService<br/>positions · later net worth, spending"]
+        reports["ReportService<br/>net worth · holdings · cash<br/>PositionListing (ledger only)<br/>result objects in app/report_models.py"]
     end
 
     subgraph core["Domain and ports: no I/O, no frameworks"]
@@ -430,6 +430,7 @@ classDiagram
         +get_positions(as_of, account_id) list~PositionSnapshot~
         +get_balances(as_of, account_id) list~BalanceSnapshot~
         +snapshot_dates(start, end) list~date~
+        +latest_import_per_account() dict~str, datetime~
         +accounts() list~Account~
     }
     class SqliteLedgerRepository {
@@ -444,13 +445,15 @@ classDiagram
     }
     class FxRates {
         <<port>>
-        +rate(from_currency, to_currency, as_of) Optional~Decimal~
+        +rate(from_currency, to_currency, as_of) FxQuote | None
     }
     class Clock {
         <<port>>
         +today() date
     }
     class LedgerFxRates
+    class SystemClock
+    SystemClock ..|> Clock
     class ReportService {
         +positions(as_of, account_alias) list~PositionSnapshot~
         +account_aliases() dict
@@ -465,26 +468,32 @@ classDiagram
         +by_owner: dict
         +by_type: dict
         +by_currency: dict
-        +excluded_accounts: list~str~
-        +incomplete: bool
+        +not_included: list~str~
+        +stale_accounts: list~str~
+        +data_as_of: date
+        +complete: bool
         +warnings: list~str~
     }
     class NetWorthPoint {
         <<value object>>
         +as_of: date
-        +value: Money
+        +total: Money
+        +complete: bool
     }
     class Holdings {
         <<value object>>
         +rows: list
-        +allocation: dict
-        +incomplete: bool
+        +by_asset_class: dict
+        +by_currency: dict
+        +total: Money
+        +complete: bool
         +warnings: list~str~
     }
     class CashView {
         <<value object>>
         +rows: list
-        +incomplete: bool
+        +total: Money
+        +complete: bool
         +warnings: list~str~
     }
     class WebApp {
