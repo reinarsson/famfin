@@ -26,7 +26,7 @@ repository. The examples below are fictional.
 | `[detect]` | How to recognise the file: `filename_glob`, `encoding`, and for delimited files `header_contains`; for XML `root_element` and optional `required_paths` |
 | `[read]` | Delimited only: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where` |
 | `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account |
-| `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "BASE_SUMMARY" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
+| `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "TOTAL" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
 | `[validate]` | Checks that make silent misreads loud: `min_rows` (counts transactions, balances and positions; rates are auxiliary and do not count unless the format produces only rates), `required_fields`, `balance_continuity`, `currencies` |
 
 ### Field mappings
@@ -185,35 +185,35 @@ required_paths = ["Statements/Statement"]
 
 [account]
 container = "Statements/Statement"
-attribute = "accountId"
+attribute = "account"
 
 [positions]
 container = "Statements/Statement"
 records = "Positions/Position"
 
 [positions.container_fields]
-as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+as_of = { attribute = "date", date_format = "%Y%m%d" }
 
 [positions.fields]
 symbol       = { attribute = "symbol" }
 isin         = { attribute = "isin", optional = true }
-asset_class  = { attribute = "assetCategory" }
+asset_class  = { attribute = "category" }
 currency     = { attribute = "currency" }
-quantity     = { attribute = "position" }
-price        = { attribute = "markPrice" }
-market_value = { attribute = "positionValue" }
-cost_basis   = { attribute = "costBasisMoney", optional = true }
+quantity     = { attribute = "quantity" }
+price        = { attribute = "price" }
+market_value = { attribute = "value" }
+cost_basis   = { attribute = "cost", optional = true }
 
 [balances]
 container = "Statements/Statement"
 records = "Cash/CashLine"
 
 [balances.container_fields]
-as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+as_of = { attribute = "date", date_format = "%Y%m%d" }
 
 [balances.fields]
 currency = { attribute = "currency" }
-balance  = { attribute = "endingCash" }
+balance  = { attribute = "amount" }
 
 [validate]
 min_rows = 1
@@ -227,9 +227,9 @@ statement becomes rates. The container is the statement, as for the other sectio
 any repeating element. The sample XML:
 
 ```xml
-<Statement accountId="X1234567" toDate="20250131">
+<Statement account="ACC-0001234" date="20250131">
   <Rates>
-    <Rate date="20250131" fromCurrency="EUR" toCurrency="CHF" rate="0.9412"/>
+    <Rate date="20250131" from="EUR" to="CHF" rate="0.9412"/>
   </Rates>
 </Statement>
 ```
@@ -243,8 +243,8 @@ records = "Rates/Rate"
 
 [rates.fields]
 as_of         = { attribute = "date", date_format = "%Y%m%d" }
-from_currency = { attribute = "fromCurrency" }
-to_currency   = { attribute = "toCurrency" }
+from_currency = { attribute = "from" }
+to_currency   = { attribute = "to" }
 rate          = { attribute = "rate" }
 ```
 

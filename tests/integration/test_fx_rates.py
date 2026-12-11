@@ -41,8 +41,8 @@ records = "Rates/Rate"
 
 [rates.fields]
 as_of         = { attribute = "date", date_format = "%Y%m%d" }
-from_currency = { attribute = "fromCurrency" }
-to_currency   = { attribute = "toCurrency" }
+from_currency = { attribute = "from" }
+to_currency   = { attribute = "to" }
 rate          = { attribute = "rate" }
 """
 )
@@ -211,13 +211,12 @@ def test_xml_parse_rates_beside_positions_reads_statement_container(
     )
     xml = bp_samples.BROKER_XML.replace(
         "</Positions>",
-        '</Positions><Rates><Rate date="20240329" fromCurrency="eur" toCurrency="chf"'
-        ' rate="0.9412"/></Rates>',
+        '</Positions><Rates><Rate date="20240329" from="eur" to="chf" rate="0.9412"/></Rates>',
         1,
     )
     result = XmlParser().parse(write(tmp_path, "b.xml", xml), blueprint)
     assert [(r.from_currency, r.to_currency) for r in result.rates] == [("EUR", "CHF")]
-    assert sorted(result.account_identifiers.values()) == ["U1234567", "U7654321"]
+    assert sorted(result.account_identifiers.values()) == ["ACC-0001234", "ACC-0007654"]
 
 
 @pytest.mark.parametrize(
@@ -482,8 +481,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         '[example-broker]\nname = "Example Broker"\ncountry = "US"\n'
         'blueprints = ["example-broker-xml", "example-rates-xml"]\n\n'
         '[[example-broker.accounts]]\nalias = "Broker A"\nowner = "ann"\ncurrency = "USD"\n'
-        'match = "567"\n\n[[example-broker.accounts]]\nalias = "Broker B"\nowner = "ann"\n'
-        'currency = "CHF"\nmatch = "321"\n',
+        'match = "234"\n\n[[example-broker.accounts]]\nalias = "Broker B"\nowner = "ann"\n'
+        'currency = "CHF"\nmatch = "654"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("FAMFIN_HOME", str(root))
@@ -540,8 +539,7 @@ def test_import_changed_rate_file_upserts_stored_rate(home: Path) -> None:
 def test_import_broker_file_with_rates_stores_positions_and_rates(home: Path) -> None:
     xml = bp_samples.BROKER_XML.replace(
         "</Positions>",
-        '</Positions><Rates><Rate date="20240329" fromCurrency="USD" toCurrency="CHF"'
-        ' rate="0.88"/></Rates>',
+        '</Positions><Rates><Rate date="20240329" from="USD" to="CHF" rate="0.88"/></Rates>',
     )
     write(home / "inbox", "report.xml", xml)
     code, out = run("import")
@@ -549,7 +547,7 @@ def test_import_broker_file_with_rates_stores_positions_and_rates(home: Path) ->
     # Both statements repeat the rate table: identical duplicates collapse to one.
     assert "positions=3" in out and "rates=1" in out
     assert stored_rates(home) == [("2024-03-29", "USD", "CHF", "0.88")]
-    assert "U1234567" not in out
+    assert "ACC-0001234" not in out
 
 
 def test_xml_parse_rates_do_not_satisfy_min_rows_of_main_records(
@@ -559,8 +557,8 @@ def test_xml_parse_rates_do_not_satisfy_min_rows_of_main_records(
         bdir, "example-broker-xml@1.toml", BROKER_WITH_RATES_TOML, "example-broker-xml"
     )
     xml = (
-        '<Report><Statements><Statement accountId="U1234567" toDate="20240329">'
-        '<Rates><Rate date="20240329" fromCurrency="EUR" toCurrency="CHF" rate="0.9"/></Rates>'
+        '<Report><Statements><Statement account="ACC-0001234" date="20240329">'
+        '<Rates><Rate date="20240329" from="EUR" to="CHF" rate="0.9"/></Rates>'
         "</Statement></Statements></Report>"
     )
     with pytest.raises(ValueError, match="expected at least 1 record"):

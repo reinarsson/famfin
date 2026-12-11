@@ -76,36 +76,36 @@ required_paths = ["Statements/Statement"]
 
 [account]
 container = "Statements/Statement"
-attribute = "accountId"
+attribute = "account"
 
 [positions]
 container = "Statements/Statement"
 records = "Positions/Position"
 
 [positions.container_fields]
-as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+as_of = { attribute = "date", date_format = "%Y%m%d" }
 
 [positions.fields]
 symbol       = { attribute = "symbol" }
 isin         = { attribute = "isin", optional = true }
-asset_class  = { attribute = "assetCategory" }
+asset_class  = { attribute = "category" }
 currency     = { attribute = "currency" }
-quantity     = { attribute = "position" }
-price        = { attribute = "markPrice" }
-market_value = { attribute = "positionValue" }
-cost_basis   = { attribute = "costBasisMoney", optional = true }
+quantity     = { attribute = "quantity" }
+price        = { attribute = "price" }
+market_value = { attribute = "value" }
+cost_basis   = { attribute = "cost", optional = true }
 
 [balances]
 container = "Statements/Statement"
 records = "Cash/CashLine"
-skip_where = { attribute = "currency", equals = "BASE_SUMMARY" }
+skip_where = { attribute = "currency", equals = "TOTAL" }
 
 [balances.container_fields]
-as_of = { attribute = "toDate", date_format = "%Y%m%d" }
+as_of = { attribute = "date", date_format = "%Y%m%d" }
 
 [balances.fields]
 currency = { attribute = "currency" }
-balance  = { attribute = "endingCash" }
+balance  = { attribute = "amount" }
 
 [validate]
 min_rows = 1
@@ -115,22 +115,22 @@ required_fields = ["symbol", "quantity", "market_value"]
 BROKER_XML = (
     "<Report>"
     "<Statements>"
-    '<Statement accountId="U1234567" toDate="20240329">'
+    '<Statement account="ACC-0001234" date="20240329">'
     "<Positions>"
-    '<Position symbol="ABC" isin="XX0000000001" assetCategory="STK" currency="USD"'
-    ' position="10" markPrice="12.5" positionValue="125.0" costBasisMoney="100.0"/>'
-    '<Position symbol="BND" assetCategory="BOND" currency="EUR"'
-    ' position="5.5" markPrice="100" positionValue="550"/>'
+    '<Position symbol="ABC" isin="XX0000000001" category="STK" currency="USD"'
+    ' quantity="10" price="12.5" value="125.0" cost="100.0"/>'
+    '<Position symbol="BND" category="BOND" currency="EUR"'
+    ' quantity="5.5" price="100" value="550"/>'
     "</Positions>"
-    '<Cash><CashLine currency="USD" endingCash="1000.25"/>'
-    '<CashLine currency="BASE_SUMMARY" endingCash="1500.00"/></Cash>'
+    '<Cash><CashLine currency="USD" amount="1000.25"/>'
+    '<CashLine currency="TOTAL" amount="1500.00"/></Cash>'
     "</Statement>"
-    '<Statement accountId="U7654321" toDate="20240329">'
+    '<Statement account="ACC-0007654" date="20240329">'
     "<Positions>"
-    '<Position symbol="XYZ" assetCategory="WEIRD" currency="CHF"'
-    ' position="2" markPrice="50" positionValue="100" costBasisMoney="90"/>'
+    '<Position symbol="XYZ" category="WEIRD" currency="CHF"'
+    ' quantity="2" price="50" value="100" cost="90"/>'
     "</Positions>"
-    '<Cash><CashLine currency="CHF" endingCash="10"/></Cash>'
+    '<Cash><CashLine currency="CHF" amount="10"/></Cash>'
     "</Statement>"
     "</Statements>"
     "</Report>"

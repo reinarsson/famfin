@@ -87,11 +87,11 @@ def test_xml_example_parses_multi_account_with_skipped_summary(
     bp = BlueprintLoader([broker_bp.parent]).newest("example-broker-xml")
     sample = write(tmp_path, "report.xml", bp_samples.BROKER_XML)
     result = XmlParser().parse(sample, bp)
-    assert result.account_identifiers == {"acct-1": "U1234567", "acct-2": "U7654321"}
+    assert result.account_identifiers == {"acct-1": "ACC-0001234", "acct-2": "ACC-0007654"}
     canon = to_canonical(result)
     assert canon["accounts"] == [
-        {"key": "acct-1", "identifier": "****567"},
-        {"key": "acct-2", "identifier": "****321"},
+        {"key": "acct-1", "identifier": "****234"},
+        {"key": "acct-2", "identifier": "****654"},
     ]
     pos = [
         tuple(
@@ -312,7 +312,7 @@ def test_xml_undecodable_and_missing_account_attribute(tmp_path: Path, broker_bp
     bad.write_bytes(b"<Report>\xff\xfe</Report>")
     with pytest.raises(ValueError, match="cannot be decoded"):
         XmlParser().parse(bad, bp)
-    xml = bp_samples.BROKER_XML.replace('accountId="U1234567"', 'accountId=" "')
+    xml = bp_samples.BROKER_XML.replace('account="ACC-0001234"', 'account=" "')
     with pytest.raises(ValueError, match="field account"):
         XmlParser().parse(write(tmp_path, "r.xml", xml), bp)
 

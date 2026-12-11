@@ -144,7 +144,7 @@ def test_xml_kind_rules(bdir: Path) -> None:
     broken = (
         bp_samples.BROKER_TOML.replace('root_element = "Report"\n', "")
         .replace(
-            '[account]\ncontainer = "Statements/Statement"\nattribute = "accountId"',
+            '[account]\ncontainer = "Statements/Statement"\nattribute = "account"',
             '[account]\ncolumn = "x"',
         )
         .replace('records = "Cash/CashLine"', "take = 'last_row'")
