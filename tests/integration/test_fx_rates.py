@@ -23,8 +23,8 @@ from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.main import app
-from famfin.domain.model import FxRate
-from famfin.ports import FxQuote, LedgerError
+from famfin.domain.model import FxQuote, FxRate
+from famfin.ports import LedgerError
 
 # Fictional data only; see docs/SPEC.md S3 and S5.
 SENTINEL = "SENTINEL-77x"
@@ -124,7 +124,7 @@ def errors_for(bdir: Path, toml: str) -> str:
     return "\n".join(BlueprintLoader([bdir], strict=False).errors)
 
 
-def test_blueprint_with_rates_in_other_container_is_valid(bdir: Path) -> None:
+def test_blueprint_loader_rates_container_elsewhere_is_valid(bdir: Path) -> None:
     toml = BROKER_WITH_RATES_TOML.replace(
         '[rates]\ncontainer = "Statements/Statement"', '[rates]\ncontainer = "Elsewhere"'
     )
@@ -134,12 +134,12 @@ def test_blueprint_with_rates_in_other_container_is_valid(bdir: Path) -> None:
     assert blueprint.rates is not None and blueprint.section("rates") is blueprint.rates
 
 
-def test_rates_section_missing_field_is_reported(bdir: Path) -> None:
+def test_blueprint_loader_rates_missing_field_reports_error(bdir: Path) -> None:
     toml = BROKER_WITH_RATES_TOML.replace('rate          = { attribute = "rate" }\n', "")
     assert "[rates.fields] rate: required field is not mapped" in errors_for(bdir, toml)
 
 
-def test_rates_section_rules_for_container_and_produces(bdir: Path) -> None:
+def test_blueprint_loader_rates_container_and_produces_rules_report_errors(bdir: Path) -> None:
     no_container = BROKER_WITH_RATES_TOML.replace(
         'container = "Statements/Statement"\nrecords = "Rates/Rate"', 'records = "Rates/Rate"'
     )
@@ -155,7 +155,9 @@ def test_rates_section_rules_for_container_and_produces(bdir: Path) -> None:
     assert "[rates] section: required because it is listed in produces" in errors_for(bdir, missing)
 
 
-def test_rates_unknown_field_and_non_account_container_rule(bdir: Path) -> None:
+def test_blueprint_loader_rates_unknown_field_reports_error_and_other_sections_keep_container_rule(
+    bdir: Path,
+) -> None:
     toml = BROKER_WITH_RATES_TOML.replace(
         "[rates.fields]", "[rates.fields]\nbogus = { value = 'x' }"
     )
@@ -167,7 +169,9 @@ def test_rates_unknown_field_and_non_account_container_rule(bdir: Path) -> None:
     assert "[positions] container: must equal [account] container" in errors_for(bdir, other)
 
 
-def test_rates_required_fields_may_name_rates_fields(bdir: Path) -> None:
+def test_blueprint_loader_required_fields_naming_rates_field_is_valid_and_unknown_is_error(
+    bdir: Path,
+) -> None:
     ok = RATES_XML_TOML.replace('required_fields = ["rate"]', 'required_fields = ["rate", "as_of"]')
     write(bdir, "example-rates-xml@1.toml", ok)
     assert BlueprintLoader([bdir], strict=True).newest("example-rates-xml")
@@ -178,7 +182,7 @@ def test_rates_required_fields_may_name_rates_fields(bdir: Path) -> None:
     )
 
 
-def test_delimited_rates_section_rejects_xml_keys(bdir: Path) -> None:
+def test_blueprint_loader_delimited_rates_with_container_reports_error(bdir: Path) -> None:
     toml = RATES_CSV_TOML.replace("[rates.fields]", '[rates]\ncontainer = "X"\n\n[rates.fields]')
     write(bdir, "example-rates-csv@1.toml", toml)
     errors = "\n".join(BlueprintLoader([bdir], strict=False).errors)
@@ -188,7 +192,7 @@ def test_delimited_rates_section_rejects_xml_keys(bdir: Path) -> None:
 # --- parsing -------------------------------------------------------------------------------
 
 
-def test_xml_rates_parse_without_registering_an_account(bdir: Path, tmp_path: Path) -> None:
+def test_xml_parse_rates_only_registers_no_account(bdir: Path, tmp_path: Path) -> None:
     blueprint = load(bdir, "example-rates-xml@1.toml", RATES_XML_TOML, "example-rates-xml")
     sample = write(tmp_path, "r.xml", rate_xml("20240329 eurchf 0.9412", "20240329 usdchf 0.88"))
     result = XmlParser().parse(sample, blueprint)
@@ -199,7 +203,7 @@ def test_xml_rates_parse_without_registering_an_account(bdir: Path, tmp_path: Pa
     ]
 
 
-def test_xml_rates_in_a_broker_file_share_the_statement_container(
+def test_xml_parse_rates_beside_positions_reads_statement_container(
     bdir: Path, tmp_path: Path
 ) -> None:
     blueprint = load(
@@ -222,6 +226,7 @@ def test_xml_rates_in_a_broker_file_share_the_statement_container(
         ("20240329 EURO CHF 0.9", "record 1: field from_currency: not a 3-letter"),
         ("20240329 EUR C1F 0.9", "field to_currency: not a 3-letter"),
         ("20240329 EUR \u0131\u0131\u0131 0.9", "field to_currency: not a 3-letter"),
+        ("20240329 EUR EUR 1", "field to_currency: must differ from from_currency"),
         ("20240329 EUR CHF 0", "field rate: must be greater than 0"),
         ("20240329 EUR CHF -0.5", "field rate: must be greater than 0"),
         ("20240329 EUR CHF abc", "field rate: not a valid number"),
@@ -229,7 +234,7 @@ def test_xml_rates_in_a_broker_file_share_the_statement_container(
         ("not-a-date EUR CHF 1", "field as_of: not a valid date"),
     ],
 )
-def test_xml_rate_errors_never_contain_values(
+def test_xml_parse_invalid_rate_row_raises_error_without_values(
     bdir: Path, tmp_path: Path, row: str, expected: str
 ) -> None:
     blueprint = load(bdir, "example-rates-xml@1.toml", RATES_XML_TOML, "example-rates-xml")
@@ -251,7 +256,7 @@ def test_xml_rate_errors_never_contain_values(
             assert f"={leaked}" not in message and f"'{leaked}'" not in message
 
 
-def test_xml_missing_rate_attribute_and_empty_file_fail(bdir: Path, tmp_path: Path) -> None:
+def test_xml_parse_missing_rate_or_no_rows_raises_error(bdir: Path, tmp_path: Path) -> None:
     blueprint = load(bdir, "example-rates-xml@1.toml", RATES_XML_TOML, "example-rates-xml")
     missing = '<RateTable><Table><Rate date="20240329" from="EUR" to="CHF"/></Table></RateTable>'
     with pytest.raises(ValueError, match="field rate: value is not present"):
@@ -260,7 +265,7 @@ def test_xml_missing_rate_attribute_and_empty_file_fail(bdir: Path, tmp_path: Pa
         XmlParser().parse(write(tmp_path, "e.xml", "<RateTable><Table/></RateTable>"), blueprint)
 
 
-def test_rates_validation_counts_required_fields_but_not_currency_list(
+def test_validate_result_currencies_list_ignores_rates_and_accepts_file(
     bdir: Path, tmp_path: Path
 ) -> None:
     # `currencies` restricts money, not the quote currencies of a rate (USD is not in the list).
@@ -269,7 +274,7 @@ def test_rates_validation_counts_required_fields_but_not_currency_list(
     assert len(XmlParser().parse(sample, blueprint).rates) == 1
 
 
-def test_delimited_rates_parse_uppercase_and_sorted_canonical(bdir: Path, tmp_path: Path) -> None:
+def test_delimited_parse_rates_uppercases_and_sorts_canonical(bdir: Path, tmp_path: Path) -> None:
     blueprint = load(bdir, "example-rates-csv@1.toml", RATES_CSV_TOML, "example-rates-csv")
     text = "Day,From,To,Rate\n2024-03-29,usd,chf,0.88\n2024-03-28,eur,chf,0.9412\n"
     result = DelimitedParser().parse(write(tmp_path, "r.csv", text), blueprint)
@@ -283,7 +288,7 @@ def test_delimited_rates_parse_uppercase_and_sorted_canonical(bdir: Path, tmp_pa
         DelimitedParser().parse(write(tmp_path, "b.csv", bad), blueprint)
 
 
-def test_canonical_output_has_rates_key_only_when_rates_exist(
+def test_to_json_rates_key_present_only_when_rates_exist(
     bank_bp: Path, bdir: Path, tmp_path: Path
 ) -> None:
     bank = BlueprintLoader([bdir]).newest("example-bank-csv")
@@ -312,7 +317,7 @@ def fx(day: date, from_cur: str, to_cur: str, rate: str, batch_id: str = "b1") -
     return FxRate(day, from_cur, to_cur, Decimal(rate), batch_id)
 
 
-def test_rates_round_trip_and_upsert_on_reimport(repo: SqliteLedgerRepository, db: Path) -> None:
+def test_save_batch_rates_reimport_upserts_rate(repo: SqliteLedgerRepository, db: Path) -> None:
     day = date(2025, 1, 31)
     repo.save_batch(
         batch(1), [], [], [], [ACCOUNT], rates=[fx(day, "EUR", "CHF", "0.94120000000001")]
@@ -334,7 +339,7 @@ def test_rates_round_trip_and_upsert_on_reimport(repo: SqliteLedgerRepository, d
         assert conn.execute("SELECT rate FROM fx_rates").fetchone()[0] == "0.95"
 
 
-def test_latest_rate_is_on_or_before_the_date(repo: SqliteLedgerRepository) -> None:
+def test_latest_rate_date_bound_returns_newest_on_or_before(repo: SqliteLedgerRepository) -> None:
     rates = [fx(date(2025, 1, d), "EUR", "CHF", f"0.{d}") for d in (10, 20, 30)]
     repo.save_batch(batch(1), [], [], [], [ACCOUNT], rates=rates)
     assert repo.latest_rate("EUR", "CHF", date(2025, 1, 25)) == rates[1]
@@ -342,7 +347,9 @@ def test_latest_rate_is_on_or_before_the_date(repo: SqliteLedgerRepository) -> N
     assert repo.latest_rate("EUR", "CHF", date(2025, 1, 9)) is None
 
 
-def test_rates_need_an_existing_batch_and_roll_back(repo: SqliteLedgerRepository) -> None:
+def test_save_batch_rate_without_batch_raises_ledger_error_and_rolls_back(
+    repo: SqliteLedgerRepository,
+) -> None:
     orphan = fx(date(2025, 1, 31), "EUR", "CHF", "0.9", "missing")
     with pytest.raises(LedgerError):
         repo.save_batch(batch(1), [], [], [], [ACCOUNT], rates=[orphan])
@@ -357,7 +364,7 @@ def make_version_one(db: Path) -> None:
         conn.commit()
 
 
-def test_version_one_database_is_upgraded_in_place(db: Path) -> None:
+def test_open_version_one_database_upgrades_to_two(db: Path) -> None:
     make_version_one(db)
     repo = SqliteLedgerRepository(db)
     day = date(2025, 1, 31)
@@ -371,7 +378,7 @@ def test_version_one_database_is_upgraded_in_place(db: Path) -> None:
     SqliteLedgerRepository(db).close()  # reopening a version-2 database changes nothing
 
 
-def test_failed_upgrade_leaves_version_one(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_open_failed_upgrade_leaves_version_one(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_version_one(db)
 
     def fail(*_args: object, **_kwargs: object) -> None:
@@ -384,7 +391,7 @@ def test_failed_upgrade_leaves_version_one(db: Path, monkeypatch: pytest.MonkeyP
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
 
 
-def test_version_three_is_refused(db: Path) -> None:
+def test_open_version_three_raises_newer_error(db: Path) -> None:
     SqliteLedgerRepository(db).close()
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("PRAGMA user_version = 3")
@@ -407,12 +414,14 @@ def store(repo: SqliteLedgerRepository, *rates: FxRate) -> None:
     repo.save_batch(batch(number, sha=f"{number:064d}"), [], [], [], [ACCOUNT], rates=stamped)
 
 
-def test_fx_same_currency_is_exactly_one(fx_rates: LedgerFxRates) -> None:
+def test_rate_same_currency_returns_exact_one(fx_rates: LedgerFxRates) -> None:
     quote = fx_rates.rate("CHF", "CHF", date(2025, 2, 3))
     assert quote == FxQuote(Decimal(1), date(2025, 2, 3))
 
 
-def test_fx_missing_rate_is_none(fx_rates: LedgerFxRates, repo: SqliteLedgerRepository) -> None:
+def test_rate_missing_or_out_of_range_returns_none(
+    fx_rates: LedgerFxRates, repo: SqliteLedgerRepository
+) -> None:
     assert fx_rates.rate("EUR", "CHF", date(2025, 2, 3)) is None
     store(repo, fx(date(2025, 2, 4), "EUR", "CHF", "0.9"))  # after the date
     assert fx_rates.rate("EUR", "CHF", date(2025, 2, 3)) is None
@@ -420,7 +429,7 @@ def test_fx_missing_rate_is_none(fx_rates: LedgerFxRates, repo: SqliteLedgerRepo
     assert fx_rates.rate("USD", "EUR", date(2025, 2, 3)) is None
 
 
-def test_fx_direct_rate_carries_its_own_date(
+def test_rate_direct_returns_rate_with_its_own_date(
     fx_rates: LedgerFxRates, repo: SqliteLedgerRepository
 ) -> None:
     store(repo, fx(date(2025, 1, 30), "EUR", "CHF", "0.94"))
@@ -429,14 +438,14 @@ def test_fx_direct_rate_carries_its_own_date(
     )
 
 
-def test_fx_inverse_rate_is_divided_exactly(
+def test_rate_inverse_terminating_returns_exact_value(
     fx_rates: LedgerFxRates, repo: SqliteLedgerRepository
 ) -> None:
     store(repo, fx(date(2025, 1, 30), "EUR", "CHF", "0.5"))
     assert fx_rates.rate("CHF", "EUR", date(2025, 2, 3)) == FxQuote(Decimal(2), date(2025, 1, 30))
 
 
-def test_fx_newer_of_direct_and_inverse_wins_and_direct_wins_a_tie(
+def test_rate_direct_and_inverse_newer_wins_and_direct_wins_tie(
     fx_rates: LedgerFxRates, repo: SqliteLedgerRepository
 ) -> None:
     store(
@@ -495,7 +504,7 @@ def stored_rates(home: Path) -> list[tuple[str, str, str, str]]:
         )
 
 
-def test_rates_only_file_imports_collapses_identical_duplicates(home: Path) -> None:
+def test_import_rates_only_file_collapses_identical_duplicates(home: Path) -> None:
     table = rate_xml("20240329 eurchf 0.9412", "20240329 eurchf 0.94120", "20250105 usdchf 0.88")
     write(home / "inbox", "rates.xml", table)
     code, out = run("import")
@@ -510,7 +519,7 @@ def test_rates_only_file_imports_collapses_identical_duplicates(home: Path) -> N
     assert code == 0 and "rates=2" in out
 
 
-def test_conflicting_rates_fail_the_file_without_the_rate(home: Path) -> None:
+def test_import_conflicting_rates_fails_file_without_rate(home: Path) -> None:
     write(home / "inbox", "rates.xml", rate_xml("20240329 eurchf 0.9412", "20240329 eurchf 0.8765"))
     code, out = run("import")
     assert code == 1
@@ -520,7 +529,7 @@ def test_conflicting_rates_fail_the_file_without_the_rate(home: Path) -> None:
     assert not (home / "data" / "famfin.db").exists() or stored_rates(home) == []
 
 
-def test_reimporting_a_changed_rate_file_upserts(home: Path) -> None:
+def test_import_changed_rate_file_upserts_stored_rate(home: Path) -> None:
     write(home / "inbox", "a.xml", rate_xml("20240329 eurchf 0.9412"))
     assert run("import")[0] == 0
     write(home / "inbox", "b.xml", rate_xml("20240329 eurchf 0.9500"))
@@ -528,7 +537,7 @@ def test_reimporting_a_changed_rate_file_upserts(home: Path) -> None:
     assert stored_rates(home) == [("2024-03-29", "EUR", "CHF", "0.9500")]
 
 
-def test_broker_file_with_rates_imports_positions_and_rates(home: Path) -> None:
+def test_import_broker_file_with_rates_stores_positions_and_rates(home: Path) -> None:
     xml = bp_samples.BROKER_XML.replace(
         "</Positions>",
         '</Positions><Rates><Rate date="20240329" fromCurrency="USD" toCurrency="CHF"'
@@ -541,3 +550,91 @@ def test_broker_file_with_rates_imports_positions_and_rates(home: Path) -> None:
     assert "positions=3" in out and "rates=1" in out
     assert stored_rates(home) == [("2024-03-29", "USD", "CHF", "0.88")]
     assert "U1234567" not in out
+
+
+def test_xml_parse_rates_do_not_satisfy_min_rows_of_main_records(
+    bdir: Path, tmp_path: Path
+) -> None:
+    blueprint = load(
+        bdir, "example-broker-xml@1.toml", BROKER_WITH_RATES_TOML, "example-broker-xml"
+    )
+    xml = (
+        '<Report><Statements><Statement accountId="U1234567" toDate="20240329">'
+        '<Rates><Rate date="20240329" fromCurrency="EUR" toCurrency="CHF" rate="0.9"/></Rates>'
+        "</Statement></Statements></Report>"
+    )
+    with pytest.raises(ValueError, match="expected at least 1 record"):
+        XmlParser().parse(write(tmp_path, "b.xml", xml), blueprint)
+
+
+def test_rate_inverse_non_terminating_is_rounded_to_28_digits(
+    fx_rates: LedgerFxRates, repo: SqliteLedgerRepository
+) -> None:
+    store(repo, fx(date(2025, 1, 30), "CHF", "EUR", "3"))
+    quote = fx_rates.rate("EUR", "CHF", date(2025, 2, 3))
+    assert quote == FxQuote(Decimal("0.3333333333333333333333333333"), date(2025, 1, 30))
+    assert quote is not None and len(quote.rate.as_tuple().digits) == 28
+
+
+def test_latest_rate_database_error_raises_ledger_error(
+    repo: SqliteLedgerRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OperationalError("boom", None, Exception("boom"))
+
+    monkeypatch.setattr(repo._engine, "connect", fail)
+    with pytest.raises(LedgerError, match="reading rates"):
+        repo.latest_rate("EUR", "CHF", date(2025, 1, 1))
+
+
+def add_source_listing(home: Path, blueprint_id: str) -> None:
+    with (home / "config" / "banks.toml").open("a", encoding="utf-8") as handle:
+        handle.write(
+            f'[other-bank]\nname = "Other Bank"\ncountry = "CH"\nblueprints = ["{blueprint_id}"]\n'
+        )
+
+
+def undeclared_rates_blueprint(home: Path, blueprint_id: str) -> None:
+    bdir = home.parent / "blueprints"
+    toml = RATES_XML_TOML.replace('source = "example-broker"\n', "").replace(
+        "example-rates-xml", blueprint_id
+    )
+    write(bdir, f"{blueprint_id}@1.toml", toml.replace('currencies = ["CHF"]\n', ""))
+    investments = home / "config" / "investments.toml"
+    text = investments.read_text(encoding="utf-8")
+    investments.write_text(
+        text.replace('"example-rates-xml"]', f'"example-rates-xml", "{blueprint_id}"]'),
+        encoding="utf-8",
+    )
+
+
+def test_import_rates_only_without_declared_source_uses_single_candidate(home: Path) -> None:
+    undeclared_rates_blueprint(home, "example-rates-open")
+    write(
+        home / "inbox",
+        "rates.xml",
+        rate_xml("20240329 eurchf 0.9412"),
+    )
+    code, out = run(
+        "import", "--blueprint", "example-rates-open@1", str(home / "inbox" / "rates.xml")
+    )
+    assert code == 0, out
+    assert (home / "archive" / "example-broker" / "2024" / "rates.xml").is_file()
+
+
+def test_import_rates_only_with_several_candidates_and_no_source_fails(home: Path) -> None:
+    undeclared_rates_blueprint(home, "example-rates-open")
+    add_source_listing(home, "example-rates-open")
+    path = write(home / "inbox", "rates.xml", rate_xml("20240329 eurchf 0.9412"))
+    code, out = run("import", "--blueprint", "example-rates-open@1", str(path))
+    assert code == 1
+    assert "no account in the file and several sources list this blueprint" in out
+    assert path.is_file() and stored_rates(home) == []
+
+
+def test_import_rates_only_with_declared_source_among_candidates_uses_it(home: Path) -> None:
+    add_source_listing(home, "example-rates-xml")
+    write(home / "inbox", "rates.xml", rate_xml("20240329 eurchf 0.9412"))
+    code, out = run("import")
+    assert code == 0, out
+    assert (home / "archive" / "example-broker" / "2024" / "rates.xml").is_file()
