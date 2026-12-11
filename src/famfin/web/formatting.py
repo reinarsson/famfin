@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, tzinfo
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 
 from markupsafe import Markup, escape
@@ -16,14 +16,23 @@ EM_DASH = "—"
 _CONTEXT = Context(prec=60, rounding=ROUND_HALF_EVEN)
 
 
+def quantize_half_even(value: Decimal, places: Decimal) -> Decimal:
+    return value.quantize(places, rounding=ROUND_HALF_EVEN, context=_CONTEXT)
+
+
 def _quantized(value: Decimal, places: Decimal) -> Decimal:
-    quantized = value.quantize(places, rounding=ROUND_HALF_EVEN, context=_CONTEXT)
+    quantized = quantize_half_even(value, places)
     # A tiny negative value rounds to -0.00; show it as 0.00.
     return abs(quantized) if quantized == 0 else quantized
 
 
 def format_amount(value: Decimal) -> str:
     return format(_quantized(value, MONEY_PLACES), THOUSANDS_FORMAT)
+
+
+def format_signed_amount(value: Decimal) -> str:
+    text = format_amount(value)
+    return f"+{text}" if value > 0 and not text.startswith("0.00") else text
 
 
 def format_quantity(value: Decimal) -> str:
@@ -41,6 +50,11 @@ def format_price(value: Decimal) -> str:
 
 def format_percent(ratio: Decimal) -> str:
     return f"{format(_quantized(ratio * PERCENT_FACTOR, PERCENT_PLACES), THOUSANDS_FORMAT)}%"
+
+
+def format_signed_percent(ratio: Decimal) -> str:
+    text = format_percent(ratio)
+    return f"+{text}" if ratio > 0 and not text.startswith("0.00") else text
 
 
 def _missing(reason: str) -> Markup:
@@ -63,14 +77,20 @@ def percent_filter(ratio: Decimal | None, missing: str = "no value available") -
     return _missing(missing) if ratio is None else format_percent(ratio)
 
 
-def age_filter(moment: datetime | None, today: date) -> str:
+def no_rate_filter(currency: str, base_currency: str) -> str:
+    return f"no exchange rate {currency}/{base_currency}; not included"
+
+
+# Local date, so a late-evening import is not reported a day early or late.
+def age_filter(moment: datetime | None, today: date, zone: tzinfo | None = None) -> str:
     if moment is None:
         return "never imported"
-    days = (today - moment.date()).days
+    local_day = moment.astimezone(zone).date()
+    days = (today - local_day).days
     if days <= 0:
         return "today"
     unit = "day" if days == 1 else "days"
-    return f"{days} {unit} ago ({moment.date().isoformat()})"
+    return f"{days} {unit} ago ({local_day.isoformat()})"
 
 
 def label_filter(text: str) -> Markup:
