@@ -380,8 +380,10 @@ Local web pages, read-only on the ledger.
   - The cash view lists the account's balance like any other.
   - Member and joint scaling multiplies total value, cost and cash by the account's weight;
     conversion happens at the valuation's `as_of`; stale accounts, not-included accounts, "data as
-    of" and the net worth series (a point on every valuation date) include valuation dates. Older
-    positions snapshots of a valued account are left out of "data as of" and the stale list.
+    of" and the net worth series (a point on every valuation date) include valuation dates. A valued
+    account is dated by its valuation alone (its older positions snapshots are left out of "data as
+    of" and the stale list), and an empty covered valuation snapshot does not date an account
+    that is valued by its positions.
 - Cash: balance per account and currency, value in base currency, age of the latest import for
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the

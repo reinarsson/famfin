@@ -452,6 +452,20 @@ def test_net_worth_newer_positions_of_a_valued_account_do_not_set_data_as_of(
     assert service(ledger).net_worth().data_as_of == D1
 
 
+def test_stale_and_data_as_of_ignore_an_empty_valuation_snapshot_when_positions_are_used(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    old = date(2025, 2, 1)
+    save(ledger, valuations=[valuation(MANAGED, old, "1000")])
+    cover = SnapshotCoverage(MANAGED.id, SnapshotKind.VALUATIONS, old, "b2")
+    save(ledger, coverage=[cover], positions=[position(MANAGED, D2, "7")], number=2)
+    worth = service(ledger).net_worth()
+    assert worth.total == chf("7")
+    assert worth.stale_accounts == [] and worth.data_as_of == D2
+    holdings = service(ledger).holdings()
+    assert holdings.stale_accounts == [] and holdings.data_as_of == D2
+
+
 # --- investments view ------------------------------------------------------------------------
 
 

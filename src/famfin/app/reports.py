@@ -293,12 +293,9 @@ class ReportService:
             account = accounts.get(balance.account_id)
             self._book(totals, account, HoldingType.CASH, balance.balance, balance.as_of)
         all_coverage = self._ledger.get_coverage(as_of=day)
-        # A valued account is dated by its valuation, not by older positions it no longer shows.
-        coverage = [
-            c
-            for c in self._scoped_coverage(all_coverage, accounts, member)
-            if not (c.kind is SnapshotKind.POSITIONS and c.account_id in valued)
-        ]
+        coverage = self._dating_coverage(
+            self._scoped_coverage(all_coverage, accounts, member), valued
+        )
         covered = {c.account_id for c in all_coverage}
         # Configured accounts in the view with no snapshot on or before the date shown.
         not_included = sorted(
@@ -320,6 +317,21 @@ class ReportService:
             stale_accounts=self._stale_aliases(coverage, accounts, day),
             not_included=not_included,
         )
+
+    # A valued account is dated by its valuation alone, an unvalued one by its other snapshots (an
+    # empty covered valuation snapshot does not date it); see docs/SPEC.md "Views".
+    @staticmethod
+    def _dating_coverage(
+        coverage: list[SnapshotCoverage], valued: set[str]
+    ) -> list[SnapshotCoverage]:
+        return [
+            c
+            for c in coverage
+            if not (
+                (c.kind is SnapshotKind.POSITIONS and c.account_id in valued)
+                or (c.kind is SnapshotKind.VALUATIONS and c.account_id not in valued)
+            )
+        ]
 
     def _coverage(
         self, day: date, kind: SnapshotKind, accounts: dict[str, Account], member: str | None
@@ -390,11 +402,11 @@ class ReportService:
                     self._account_share(account, weight, member),
                 )
             )
-        coverage = [
-            c
-            for c in self._coverage(day, SnapshotKind.POSITIONS, accounts, member)
-            if c.account_id not in valued
-        ] + self._coverage(day, SnapshotKind.VALUATIONS, accounts, member)
+        coverage = self._dating_coverage(
+            self._coverage(day, SnapshotKind.POSITIONS, accounts, member)
+            + self._coverage(day, SnapshotKind.VALUATIONS, accounts, member),
+            valued,
+        )
         return Holdings(
             rows=rows,
             by_asset_class={k: self._sum(v) for k, v in sorted(by_class.items())},
