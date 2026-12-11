@@ -117,8 +117,13 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - PositionSnapshot(account_id, as_of, instrument: Instrument, quantity, price: Money,
   market_value: Money, cost_basis: Money | None, batch_id)
 - Instrument(symbol, isin | None, asset_class, currency)
-- ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts, warnings);
-  counts cover transactions, balances, positions and rates
+- AccountValuation(account_id, as_of, total_value: Money, cost: Money | None, batch_id): one total
+  for an account on a date, from a source without per-instrument positions (it reports the value
+  of the whole account, cash included). `total_value` and `cost` share one currency.
+- ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts,
+  warnings, period: (start, end) | None); counts cover transactions, balances, positions, rates and
+  valuations. `period` is the first and last day the export covers, when the blueprint declares a
+  `[period]` section (docs/blueprints.md); it is informational and never changes what is stored.
 - FxRate(as_of, from_currency, to_currency, rate: Decimal, batch_id): 1 unit of from_currency =
   rate units of to_currency
 - Category(id, name, parent_id), Transfer(id, outgoing, incoming), Receipt(id, file, date, total, transaction_id) (v0.4+)
@@ -133,15 +138,17 @@ Identity rules:
   `ON CONFLICT (fingerprint) DO NOTHING` and the inserted and skipped counts come from the
   database. The batch stores the inserted count and reports skipped rows as a warning.
 - Snapshots are unique per (account, as_of, instrument including ISIN) for positions and per
-  (account, as_of, currency) for balances (brokers report cash per currency). A newer import
+  (account, as_of, currency) for balances (brokers report cash per currency) and per
+  (account, as_of) for valuations. A newer import
   replaces the whole snapshot of every (account, as_of) it contains (last writer wins): rows of
   that snapshot missing from the newer import are removed. Snapshots are replaced, never
   deduplicated.
-- Snapshot coverage: `snapshot_coverage` records, per (account, kind positions or balances,
-  as_of), that an import covered that snapshot, even when it holds no rows. A file that holds an
-  account's balances but no positions records an empty positions snapshot at the newest date the
-  file has for that account (and the reverse), only for kinds the blueprint produces; an account
-  with no snapshot records in a file covers nothing. A covered date replaces the rows of that
+- Snapshot coverage: `snapshot_coverage` records, per (account, kind positions, balances or
+  valuations, as_of), that an import covered that snapshot, even when it holds no rows. A file
+  that holds an account's balances but no positions records an empty positions snapshot at the
+  newest date the file has for that account (and the reverse, and likewise for valuations), only
+  for kinds the blueprint produces; an account with no snapshot records in a file covers
+  nothing. A covered date replaces the rows of that
   (account, kind, as_of), so a sold-out account stops showing old positions. Readers take the
   latest covered date on or before the date asked, then its rows (possibly none).
 - FX rates are unique per (as_of, from_currency, to_currency) and are not tied to an account. A
@@ -200,14 +207,14 @@ Rules:
   discriminator; `cash_transactions` and `trades` hold the type-specific columns, one row per
   transaction id. Cash-flow queries read `transactions` only.
 - Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); database
-  schema version 3, upgraded from version 1 or 2.
+  schema version 4, upgraded from version 1, 2 or 3.
 
 ## Storage
 - SQLite through SQLAlchemy Core (no ORM). All tables are `Table` objects on one `MetaData` in
   `adapters/sqlite_schema.py`; queries are composed with `select().where()`, never built as strings.
 - Money amounts and quantities use the `DecimalText` type: TEXT in SQLite, `Decimal` in Python,
   exact round trip, float rejected. Never `Numeric` or `Float`.
-- `PRAGMA user_version` holds the database schema version (2) and `PRAGMA foreign_keys=ON` is set
+- `PRAGMA user_version` holds the database schema version (3) and `PRAGMA foreign_keys=ON` is set
   on every connection. A database with a newer version is refused.
 - SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
   versions are refused with a clear error.
@@ -215,10 +222,18 @@ Rules:
   upgraded to 2 on open in one transaction (create `fx_rates` and `snapshot_coverage`, backfill
   coverage from the dates of existing positions and balances, then set `user_version = 2`).
   A version-2 database that lacks `snapshot_coverage` gets it created and backfilled the same way
-  on open. Version 1 is the only version upgraded; a newer version is refused.
+  on open.
+- Version 3 adds the `valuations` table, keyed by (account_id, as_of), with `total_value`
+  (DecimalText), `currency`, `cost` (DecimalText, nullable), `cost_currency` (nullable) and
+  `batch_id`, and the nullable TEXT columns `batches.period_start` and `batches.period_end`
+  (ISO dates). A version-1 or version-2 database is upgraded to 3 on open in one transaction
+  (create the missing tables, `ALTER TABLE batches ADD COLUMN` for the two period columns, run the
+  coverage repair above, then set `user_version = 3`); all data is kept. A newer version is
+  refused.
 - `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
   are updated to what was actually inserted, and each (account, as_of) snapshot present is
-  deleted and re-inserted, and the batch's snapshot coverage is recorded. Database errors surface as `LedgerError`.
+  deleted and re-inserted (positions, balances and valuations), and the batch's snapshot coverage
+  is recorded. Database errors surface as `LedgerError`.
 
 ## Blueprints
 Full format in `docs/blueprints.md`. In short:
@@ -226,6 +241,9 @@ Full format in `docs/blueprints.md`. In short:
   pydantic model. `famfin blueprints schema` writes a JSON Schema for editor validation.
 - Kinds: `delimited` (CSV, TSV), `xml` and `xlsx` (spreadsheet workbooks, read-only, cached cell
   values). PDF is out of scope until a source needs it.
+- Record types a blueprint may produce: transactions, balances, positions, rates and valuations.
+  It may also declare an optional `[period]` section (the days the export covers; xlsx only for
+  now, see Import flow and `docs/blueprints.md`).
 - A blueprint declares how to detect its files, how to read them, how to find the account, how
   fields map to the canonical model, and validation rules.
 - Versions are immutable once approved. A changed export gets a new version; old versions stay so
@@ -268,8 +286,9 @@ Details:
   message shows only the masked identifier (`****567`), and the raw identifier is never
   printed, logged or stored. The file is archived under the resolved account's source id.
 - Duplicate snapshot rows: two positions with the same (account, as_of, symbol, currency, isin),
-  or two balances with the same (account, as_of, currency), fail the file; lots are not merged.
-  The reason names the record type, date and symbol or currency, never amounts.
+  two balances with the same (account, as_of, currency) or two valuations with the same
+  (account, as_of), fail the file; lots are not merged. The reason names the record type, date
+  and symbol or currency, never amounts.
 - Isolation: every file is handled separately and any unexpected error is reported as that file
   failing (by exception type name only); the summary always prints.
 - Archive failure: if the batch is saved but the file cannot be moved, the file is reported as
@@ -283,12 +302,18 @@ Details:
   of rates written (inserted or updated). A file without accounts (rates only) is archived under
   the blueprint's declared source if it is a candidate, else the only candidate source; with
   several candidates the file fails.
-- Positions and balances in a file replace the stored snapshot of each (account, as_of) they
-  contain; snapshot coverage (Identity rules) also replaces an empty snapshot, for example the
-  positions of a sold-out account.
+- Positions, balances and valuations in a file replace the stored snapshot of each (account,
+  as_of) they contain; snapshot coverage (Identity rules) also replaces an empty snapshot, for
+  example the positions of a sold-out account or the valuation of an account whose export now
+  holds balances only.
+- The export period (a blueprint's `[period]` section) is stored on the batch and shown by the
+  batches list; it is not used to decide archive years or what is replaced. Only xlsx blueprints
+  can declare it for now: a `[period]` section in an xml or delimited blueprint is rejected when
+  the blueprint loads. A period whose start is after its end fails the parse, naming the
+  `[period]` section and never the values.
 - `famfin show positions --date D` shows, per account, the latest snapshot on or before D.
-- Archive year: the year of the latest record date in the file (as_of or booking date; rate
-  dates count too).
+- Archive year: the year of the latest record date in the file (as_of or booking date; rate and
+  valuation dates count too).
 - File names are masked in the stored batch and in output: every run of 5 or more digits keeps
   only its last 3 (`statement_12345678.xml` becomes `statement_****678.xml`). The archived file
   keeps its original name.
@@ -324,7 +349,8 @@ Local web pages, read-only on the ledger.
     A member's net worth series has a point only on dates when an account in that view has a
     snapshot, so it does not start with zero-total points from other members' earlier data.
 - Net worth: total; by owner; by type (investments = market value of positions; cash = all
-  balance snapshots, including cash held at a broker); by currency. Line chart in the base
+  balance snapshots, including cash held at a broker; an account with a valuation counts
+  its total value instead, see "Account valuations" below); by currency. Line chart in the base
   currency with a date axis, hover value, change over the selected range; ranges 1M, 3M, YTD,
   All. One point per date on which any snapshot exists; each point sums the latest snapshot per
   account on or before that date. "Latest snapshot" is taken per (account, record type): the
@@ -335,6 +361,25 @@ Local web pages, read-only on the ledger.
 - Investments: holdings per account with symbol, quantity, price, value in base currency, cost,
   unrealized gain (amount and %; empty when the source gives no cost basis) and share of
   portfolio. Allocation by asset class and by currency.
+- Account valuations: for an account with a covered valuation on or before the date shown, the
+  valuation is the account's value and wins over everything else stored for it:
+  - Net worth counts `total_value` only, never plus the account's balance. By type, cash is the
+    account's latest balance on or before the date (converted; none means zero) and investments
+    is `total_value` minus that cash. By owner and by currency use the total (by currency, the
+    valuation's currency). If the total or any of the balances has no rate, the whole account is
+    excluded with the usual warning and incomplete flag, never treated as 1.
+  - Positions of that account are ignored in net worth and in the investments view; a valuation
+    wins.
+  - The investments view has one row per such account, labelled "account value", with no
+    quantity or price (shown as a dash): value = total value minus cash, cost = cost minus cash
+    (empty when the valuation has no cost), unrealized gain = value minus that cost, gain % =
+    gain divided by that cost when it is above zero, and its share of the portfolio within the
+    view. Allocation by asset class has a separate bucket "account valuation" for these rows; by
+    currency they use the valuation's currency.
+  - The cash view lists the account's balance like any other.
+  - Member and joint scaling multiplies total value, cost and cash by the account's weight;
+    conversion happens at the valuation's `as_of`; stale accounts, not-included accounts, "data as
+    of" and the net worth series (a point on every valuation date) include valuation dates.
 - Cash: balance per account and currency, value in base currency, age of the latest import for
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the
@@ -345,7 +390,7 @@ Local web pages, read-only on the ledger.
   total incomplete, because cost is in no total.
 - A broker or account with balances in several currencies shows one cash row per currency.
 - "Age of the latest import" is the time since the newest batch that wrote rows (transactions,
-  balances or positions) for the account; a re-import whose rows were all skipped as duplicates
+  balances, positions or valuations) for the account; a re-import whose rows were all skipped as duplicates
   does not count.
 - Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (as_of,
   total, complete), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
@@ -353,7 +398,7 @@ Local web pages, read-only on the ledger.
 ## CLI (v0.1)
 - famfin init
 - famfin import [<file>] [--blueprint <id>@<n>]
-- famfin batches list
+- famfin batches list (shows each batch's export period when it has one)
 - famfin show positions [--date YYYY-MM-DD] [--account <alias>]
 - famfin serve [--port N] (v0.3): web UI, default port 8000, always bound to 127.0.0.1 with the
   Host check of S7

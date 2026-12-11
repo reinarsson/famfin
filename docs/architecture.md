@@ -71,7 +71,7 @@ flowchart TB
     end
 
     subgraph core["Domain and ports: no I/O, no frameworks"]
-        domain["Canonical model<br/>Money · Source · Account · Transaction · Instrument<br/>BalanceSnapshot · PositionSnapshot · ImportBatch"]
+        domain["Canonical model<br/>Money · Source · Account · Transaction · Instrument<br/>BalanceSnapshot · PositionSnapshot · AccountValuation · ImportBatch"]
         ports{{"Ports (typing.Protocol)<br/>FileStore · BlueprintStore · Parser<br/>LedgerRepository · AccountResolver · FxRates · Clock"}}
     end
 
@@ -126,8 +126,8 @@ sequenceDiagram
             P-->>Svc: ParseResult (records, account identifiers, warnings)
             Svc->>AR: resolve each account identifier
             Svc->>Dd: deduplicate(transactions, batch): assign fingerprints
-            Svc->>Repo: save_batch(batch, transactions, balances, positions, rates)
-            Note over Repo: one database transaction. Transactions inserted,<br/>known fingerprints skipped. Positions and balances<br/>replace the account's day. Rates upserted
+            Svc->>Repo: save_batch(batch, transactions, balances, positions, rates, valuations)
+            Note over Repo: one database transaction. Transactions inserted,<br/>known fingerprints skipped. Positions, balances and valuations<br/>replace the account's day. Rates upserted
             Repo-->>Svc: SaveResult (inserted, skipped)
             Svc->>FS: archive(file, source, year)
         else no match, validation failed or account not resolved
@@ -162,7 +162,7 @@ flowchart LR
     parse --> validate["Validate<br/>required fields · min rows"]
     validate --> resolve["Resolve accounts<br/>suffix match"]
     resolve --> tx["Transactions<br/>fingerprint + occurrence<br/>insert, skip known"]
-    resolve --> snap["Positions and balances<br/>replace the account's day"]
+    resolve --> snap["Positions, balances and valuations<br/>replace the account's day"]
     tx --> store[("Ledger<br/>SQLite")]
     validate --> rates["FX rates<br/>not tied to an account<br/>upsert by pair and date"]
     snap --> store
@@ -179,7 +179,10 @@ flowchart LR
 
 Deduplication applies to transactions only. Snapshots have a natural identity (account, date,
 instrument or currency); re-importing a day replaces it, so a position sold since the last import
-disappears instead of lingering.
+disappears instead of lingering. A broker without per-instrument positions yields one
+`AccountValuation` per account and date, replaced the same way. In reports an account's valuation
+wins over its positions and its balance is split out as cash, so cash is never counted twice. The
+optional export period of a blueprint is stored on the batch only.
 
 ## 6. Trust boundaries
 
@@ -256,6 +259,7 @@ classDiagram
         +imported_at: datetime
         +counts: dict
         +warnings: list~str~
+        +period: Optional~tuple~date, date~~
     }
     class Transaction {
         +id: str
@@ -276,6 +280,13 @@ classDiagram
         +account_id: str
         +as_of: date
         +balance: Money
+        +batch_id: str
+    }
+    class AccountValuation {
+        +account_id: str
+        +as_of: date
+        +total_value: Money
+        +cost: Optional~Money~
         +batch_id: str
     }
     class PositionSnapshot {
@@ -343,11 +354,13 @@ classDiagram
     Account "1" --> "*" Transaction
     Account "1" --> "*" BalanceSnapshot
     Account "1" --> "*" PositionSnapshot
+    Account "1" --> "*" AccountValuation
     PositionSnapshot "*" --> "1" Instrument
     Instrument --> AssetClass
     ImportBatch "1" --> "*" Transaction : created
     ImportBatch "1" --> "*" BalanceSnapshot : created
     ImportBatch "1" --> "*" PositionSnapshot : created
+    ImportBatch "1" --> "*" AccountValuation : created
     ImportBatch "1" --> "*" FxRate : created
     Transaction "*" --> "0..1" Category
     Transfer "1" --> "2" Transaction
@@ -400,6 +413,7 @@ classDiagram
     }
     class DelimitedParser
     class XmlParser
+    class XlsxParser
     class Camt053Parser {
         <<planned v0.2>>
     }
@@ -408,6 +422,8 @@ classDiagram
         +balances: list~BalanceSnapshot~
         +positions: list~PositionSnapshot~
         +rates: list~FxRate~
+        +valuations: list~AccountValuation~
+        +period: Optional~tuple~date, date~~
         +account_identifiers: dict
         +account_aliases: dict
         +warnings: list~str~
@@ -424,12 +440,13 @@ classDiagram
     }
     class LedgerRepository {
         <<port>>
-        +save_batch(batch, transactions, balances, positions, rates, coverage) SaveResult
+        +save_batch(batch, transactions, balances, positions, rates, coverage, valuations) SaveResult
         +latest_rate(from_currency, to_currency, on_or_before) Optional~FxRate~
         +batch_exists(sha256, id, version) bool
         +list_batches() list~ImportBatch~
         +get_positions(as_of, account_id) list~PositionSnapshot~
         +get_balances(as_of, account_id) list~BalanceSnapshot~
+        +get_valuations(as_of, account_id) list~AccountValuation~
         +get_coverage(as_of, kind) list~SnapshotCoverage~
         +snapshot_dates(start, end) list~date~
         +latest_import_per_account() dict~str, datetime~
@@ -519,6 +536,7 @@ classDiagram
     BlueprintStore <|.. BlueprintLoader
     Parser <|.. DelimitedParser
     Parser <|.. XmlParser
+    Parser <|.. XlsxParser
     Parser <|.. Camt053Parser
     AccountResolver <|.. ConfigAccountResolver
     LedgerRepository <|.. SqliteLedgerRepository
