@@ -424,10 +424,12 @@ classDiagram
     class LedgerRepository {
         <<port>>
         +save_batch(batch, transactions, balances, positions, rates) SaveResult
-        +get_rate(from_currency, to_currency, on_or_before) Optional~FxRate~
+        +latest_rate(from_currency, to_currency, on_or_before) Optional~FxRate~
         +batch_exists(sha256, id, version) bool
         +list_batches() list~ImportBatch~
         +get_positions(as_of, account_id) list~PositionSnapshot~
+        +get_balances(as_of, account_id) list~BalanceSnapshot~
+        +snapshot_dates(start, end) list~date~
         +accounts() list~Account~
     }
     class SqliteLedgerRepository {
@@ -453,7 +455,8 @@ classDiagram
         +positions(as_of, account_alias) list~PositionSnapshot~
         +account_aliases() dict
         +net_worth(as_of) NetWorth
-        +investments(as_of) Holdings
+        +net_worth_series(start, end) list~NetWorthPoint~
+        +holdings(as_of) Holdings
         +cash(as_of) CashView
     }
     class WebApp {
