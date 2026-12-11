@@ -178,8 +178,7 @@ Rules:
 - Money amounts and quantities use the `DecimalText` type: TEXT in SQLite, `Decimal` in Python,
   exact round trip, float rejected. Never `Numeric` or `Float`.
 - `PRAGMA user_version` holds the database schema version (2) and `PRAGMA foreign_keys=ON` is set
-  on every
-  connection. A database with a newer version is refused.
+  on every connection. A database with a newer version is refused.
 - SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
   versions are refused with a clear error.
 - `fx_rates` table (v0.3) keyed by (as_of, from_currency, to_currency). A version-1 database is

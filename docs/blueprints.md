@@ -81,9 +81,8 @@ An unknown or empty `asset_class` becomes `OTHER` and adds a warning (no value i
 Each XML section names a `container` and `records`. With an attribute account, every section's
 `container` must equal `[account] container`, except `[rates]`. Paths (`required_paths`,
 `container`, `records`, `path`) use a simple subset: tag names separated by `/`, no predicates,
-wildcards or prefixes;
-containers and `required_paths` are relative to the root element, `records` and `path` to their
-container or record. DTDs are forbidden.
+wildcards or prefixes; containers and `required_paths` are relative to the root element,
+`records` and `path` to their container or record. DTDs are forbidden.
 
 ### Conditions and `take`
 
