@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from famfin.cli import blueprint_cmds, home_cmds, import_cmds
+from famfin.cli import blueprint_cmds, home_cmds, import_cmds, serve_cmds
 
 app = typer.Typer(help="famfin — local-first household finance dashboard.")
 batches_app = typer.Typer(help="Manage import batches.")
@@ -35,6 +35,14 @@ def import_cmd(
 ) -> None:
     """Import export files from the inbox (or a specific file)."""
     import_cmds.run_import(file, blueprint)
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8000,
+) -> None:
+    """Serve the local dashboard on 127.0.0.1."""
+    serve_cmds.run_serve(port)
 
 
 @batches_app.command(name="list")
