@@ -28,9 +28,12 @@ def skipped_warning(skipped: int) -> str:
 
 @dataclass
 class ParseResult:
+    # Records carry per-file account keys; parsers leave id, fingerprint and batch_id empty.
     transactions: list[Transaction] = field(default_factory=list)
     balances: list[BalanceSnapshot] = field(default_factory=list)
     positions: list[PositionSnapshot] = field(default_factory=list)
+    # Raw identifiers per file key are never logged, printed or stored, only masked; see
+    # docs/SPEC.md S5 and "Import flow".
     account_identifiers: dict[str, str] = field(default_factory=dict)
     account_aliases: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
