@@ -13,7 +13,7 @@ from famfin.ports import Clock
 from famfin.web import formatting
 from famfin.web.deps import ReportsPort
 from famfin.web.errors import register_error_handlers
-from famfin.web.routers import api, pages
+from famfin.web.routers import api, cash, investments, networth
 from famfin.web.security import LocalOnlyMiddleware
 
 DEFAULT_PORT = 8000
@@ -30,6 +30,7 @@ def build_templates() -> Jinja2Templates:
     filters["percent"] = formatting.percent_filter
     filters["age"] = formatting.age_filter
     filters["label"] = formatting.label_filter
+    filters["no_rate"] = formatting.no_rate_filter
     return templates
 
 
@@ -56,7 +57,9 @@ def create_app(
     app.state.templates = build_templates()
     app.add_middleware(LocalOnlyMiddleware, port=port)
     register_error_handlers(app)
-    app.include_router(pages.router)
+    app.include_router(networth.router)
+    app.include_router(investments.router)
+    app.include_router(cash.router)
     app.include_router(api.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

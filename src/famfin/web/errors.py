@@ -1,20 +1,34 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from famfin.ports import LedgerError
 
 SERVICE_UNAVAILABLE = 503
 INTERNAL_ERROR = 500
+UNPROCESSABLE = 422
+
+logger = logging.getLogger("famfin.web")
 
 
-# Details are never echoed: they could carry identifiers (docs/SPEC.md S5).
+# Details are never echoed or logged: they could carry identifiers (docs/SPEC.md S5).
 async def ledger_error_handler(_request: Request, _exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": "the ledger could not be read"}, status_code=SERVICE_UNAVAILABLE)
 
 
-async def unexpected_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+# The input value is dropped on purpose; only the parameter location is reported.
+async def validation_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    errors = [{"loc": list(e["loc"]), "msg": "invalid value"} for e in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=UNPROCESSABLE)
+
+
+def unexpected_error_response(exc: Exception) -> JSONResponse:
+    logger.error("unexpected error handling a request (%s)", type(exc).__name__)
     return JSONResponse(
         {"detail": f"internal error ({type(exc).__name__})"}, status_code=INTERNAL_ERROR
     )
@@ -22,4 +36,4 @@ async def unexpected_error_handler(_request: Request, exc: Exception) -> JSONRes
 
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(LedgerError, ledger_error_handler)
-    app.add_exception_handler(Exception, unexpected_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
