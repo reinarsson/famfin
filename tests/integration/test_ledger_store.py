@@ -27,7 +27,7 @@ def test_schema_version_and_reopen(tmp_path: Path) -> None:
     SqliteLedgerRepository(path)
     SqliteLedgerRepository(path)
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         conn.execute("PRAGMA user_version = 99")
         conn.commit()
     with pytest.raises(RuntimeError, match="newer"):

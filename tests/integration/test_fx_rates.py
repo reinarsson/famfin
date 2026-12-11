@@ -363,7 +363,7 @@ def make_version_one(db: Path) -> None:
         conn.commit()
 
 
-def test_open_version_one_database_upgrades_to_two(db: Path) -> None:
+def test_open_version_one_database_upgrades_to_current(db: Path) -> None:
     make_version_one(db)
     repo = SqliteLedgerRepository(db)
     day = date(2025, 1, 31)
@@ -371,10 +371,10 @@ def test_open_version_one_database_upgrades_to_two(db: Path) -> None:
     assert repo.latest_rate("EUR", "CHF", day) is not None
     repo.close()
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "fx_rates" in names
-    SqliteLedgerRepository(db).close()  # reopening a version-2 database changes nothing
+    SqliteLedgerRepository(db).close()  # reopening a current database changes nothing
 
 
 def test_open_failed_upgrade_leaves_version_one(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -390,10 +390,10 @@ def test_open_failed_upgrade_leaves_version_one(db: Path, monkeypatch: pytest.Mo
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
 
 
-def test_open_version_three_raises_newer_error(db: Path) -> None:
+def test_open_version_four_raises_newer_error(db: Path) -> None:
     SqliteLedgerRepository(db).close()
     with closing(sqlite3.connect(db)) as conn:
-        conn.execute("PRAGMA user_version = 3")
+        conn.execute("PRAGMA user_version = 4")
         conn.commit()
     with pytest.raises(RuntimeError, match="newer"):
         SqliteLedgerRepository(db)

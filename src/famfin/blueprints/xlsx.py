@@ -245,6 +245,7 @@ class XlsxParser:
             getattr(result, name).extend(
                 self._section(label, name, section, blueprint, sheets, keys, result.warnings)
             )
+        result.period = self._period(label, blueprint, sheets)
         result.account_identifiers = keys.identifiers()
         result.account_aliases = keys.aliases()
         validate_result(blueprint, result)
@@ -267,7 +268,7 @@ class XlsxParser:
             key = self._key(label, name, blueprint, sheets, keys)
         if section.layout == LAYOUT_KEY_VALUE:
             records = [
-                (1, f"[{name}] sheet {section.sheet!r}", self._label_lookup(sheets, section))
+                (1, f"[{name}] sheet {section.sheet!r}", self._label_lookup(sheets, section.sheet))
             ]
         else:
             records = self._table_records(label, name, section, blueprint, sheets)
@@ -303,9 +304,29 @@ class XlsxParser:
             raise ValueError(f"{label}: [{name}] field account: identifier is empty")
         return keys.key_for(ident)
 
+    # Messages name the section and field only, never the dates; see docs/blueprints.md "[period]".
     @staticmethod
-    def _label_lookup(sheets: _Sheets, section: Section) -> CellLookup:
-        sheet = section.sheet
+    def _period(label: str, blueprint: Blueprint, sheets: _Sheets) -> tuple[date, date] | None:
+        section = blueprint.period
+        if section is None:
+            return None
+        lookup = XlsxParser._label_lookup(sheets, section.sheet)
+        opts = blueprint.read_options
+        found: dict[str, date] = {}
+        for field_name, mapping in section.fields.items():
+            try:
+                value = convert_cell_for(field_name, mapping, lookup, sheets, opts)
+            except FieldError as exc:
+                raise ValueError(f"{label}: [period]: {exc}") from None
+            if value is None:
+                raise ValueError(f"{label}: [period]: field {field_name}: value is not present")
+            found[field_name] = value
+        if found["start"] > found["end"]:
+            raise ValueError(f"{label}: [period]: start is after end")
+        return found["start"], found["end"]
+
+    @staticmethod
+    def _label_lookup(sheets: _Sheets, sheet: str | None) -> CellLookup:
         assert sheet is not None
         return lambda mapping: sheets.labelled(sheet, mapping.label or "")
 

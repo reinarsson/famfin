@@ -168,7 +168,7 @@ def test_opens_database_created_with_previous_schema(db: Path) -> None:
     assert (result.transactions_inserted, result.transactions_skipped) == (1, 1)
     assert [p.quantity for p in repo.get_positions()] == [1]
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_foreign_keys_enforced(repo: SqliteLedgerRepository) -> None:
@@ -194,7 +194,7 @@ def test_schema_creation_is_all_or_nothing(db: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.undo()
     SqliteLedgerRepository(db).close()  # a clean retry creates everything
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_ledger_errors_carry_no_values(repo: SqliteLedgerRepository) -> None:

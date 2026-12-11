@@ -17,6 +17,15 @@ class HoldingType(enum.StrEnum):
     CASH = "cash"
 
 
+#: Allocation bucket of account valuations, which have no asset class; see docs/SPEC.md "Views".
+ACCOUNT_VALUATION_BUCKET = "account valuation"
+
+
+class HoldingKind(enum.StrEnum):
+    POSITION = "position"
+    VALUATION = "valuation"
+
+
 # base is None exactly when no rate was found; such amounts are never added to totals.
 @dataclass(frozen=True, kw_only=True)
 class Converted:
@@ -32,10 +41,13 @@ class HoldingRow:
     owner: str
     symbol: str
     isin: str | None
-    asset_class: AssetClass
+    asset_class: AssetClass | None
     as_of: date
-    quantity: Decimal
-    price: Money
+    # None for an account valuation, which has no instruments; see docs/SPEC.md "Views".
+    quantity: Decimal | None
+    price: Money | None
+    # For a valuation row, native is the account's total value and base the invested value
+    # (total less cash), and cost is likewise cost less cash.
     value: Converted
     cost: Converted | None
     gain: Money | None
@@ -43,12 +55,14 @@ class HoldingRow:
     share: Decimal | None
     # Set only in a member view, for a joint account: the fraction of the account counted.
     account_share: Decimal | None = None
+    kind: HoldingKind = HoldingKind.POSITION
 
 
 @dataclass(frozen=True, kw_only=True)
 class Holdings:
     rows: list[HoldingRow]
-    by_asset_class: dict[AssetClass, Money]
+    # Keyed by asset class, plus ACCOUNT_VALUATION_BUCKET for account valuations.
+    by_asset_class: dict[str, Money]
     by_currency: dict[str, Money]
     total: Money
     complete: bool

@@ -31,6 +31,7 @@ from famfin.adapters import sqlite_schema as schema
 from famfin.adapters.sqlite_schema import SCHEMA_VERSION
 from famfin.domain.model import (
     Account,
+    AccountValuation,
     AssetClass,
     BalanceSnapshot,
     FxRate,
@@ -69,12 +70,21 @@ def _merge_coverage(
 
 
 def _coverage_of_rows(
-    balances: list[BalanceSnapshot], positions: list[PositionSnapshot]
+    balances: list[BalanceSnapshot],
+    positions: list[PositionSnapshot],
+    valuations: list[AccountValuation],
 ) -> list[SnapshotCoverage]:
     found = {(b.account_id, SnapshotKind.BALANCES, b.as_of, b.batch_id) for b in balances}
     found |= {(p.account_id, SnapshotKind.POSITIONS, p.as_of, p.batch_id) for p in positions}
+    found |= {(v.account_id, SnapshotKind.VALUATIONS, v.as_of, v.batch_id) for v in valuations}
     unique = {(a, k, d): b for a, k, d, b in sorted(found, key=lambda t: t[3])}
     return [SnapshotCoverage(a, k, d, b) for (a, k, d), b in unique.items()]
+
+
+def _period_of(start: str | None, end: str | None) -> tuple[date, date] | None:
+    if start is None or end is None:
+        return None
+    return date.fromisoformat(start), date.fromisoformat(end)
 
 
 def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None:
@@ -118,15 +128,25 @@ class SqliteLedgerRepository:
                     schema.metadata.create_all(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
                 else:
-                    # Version 2 adds fx_rates and snapshot_coverage; a version-2 database from
-                    # before coverage existed gets it too. See docs/SPEC.md "Storage".
+                    # Version 2 adds fx_rates and snapshot_coverage (a version-2 database from
+                    # before coverage existed gets it too); version 3 adds valuations and the
+                    # batch period. See docs/SPEC.md "Storage".
                     if version == LAST_UPGRADABLE_SCHEMA_VERSION:
                         schema.fx_rates.create(conn)
                     self._ensure_coverage(conn)
+                    schema.valuations.create(conn, checkfirst=True)
+                    self._ensure_period_columns(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         except SQLAlchemyError:
             # `from None`: the SQLAlchemy message can echo statement parameters (S5).
             raise LedgerError("database error while opening the ledger") from None
+
+    @staticmethod
+    def _ensure_period_columns(conn: Connection) -> None:
+        present = {c["name"] for c in inspect(conn).get_columns(schema.batches.name)}
+        for column in (schema.batches.c.period_start, schema.batches.c.period_end):
+            if column.name not in present:
+                conn.execute(text(f"ALTER TABLE batches ADD COLUMN {column.name} TEXT"))
 
     @staticmethod
     def _ensure_coverage(conn: Connection) -> None:
@@ -163,16 +183,28 @@ class SqliteLedgerRepository:
         *,
         rates: list[FxRate],
         coverage: list[SnapshotCoverage] | None = None,
+        valuations: list[AccountValuation] | None = None,
     ) -> SaveResult:
         if batch.imported_at.tzinfo is None:
             raise ValueError("batch.imported_at must be timezone-aware")
+        valuation_rows = valuations or []
         # Explicit coverage is completed with the dates of the rows, so rows are never unreachable
         # and old rows of a written date are always replaced.
-        covered = _merge_coverage(coverage or [], _coverage_of_rows(balances, positions))
+        covered = _merge_coverage(
+            coverage or [], _coverage_of_rows(balances, positions, valuation_rows)
+        )
         try:
             with self._engine.begin() as conn:
                 return self._write_batch(
-                    conn, batch, transactions, balances, positions, accounts, rates, covered
+                    conn,
+                    batch,
+                    transactions,
+                    balances,
+                    positions,
+                    accounts,
+                    rates,
+                    covered,
+                    valuation_rows,
                 )
         except SQLAlchemyError:
             raise LedgerError("database error while saving the batch") from None
@@ -187,6 +219,7 @@ class SqliteLedgerRepository:
         accounts: list[Account],
         rates: list[FxRate],
         coverage: list[SnapshotCoverage],
+        valuations: list[AccountValuation],
     ) -> SaveResult:
         conn.execute(
             schema.batches.insert().values(
@@ -198,6 +231,8 @@ class SqliteLedgerRepository:
                 imported_at=batch.imported_at.astimezone(UTC).isoformat(),
                 counts=json.dumps(batch.counts, sort_keys=True),
                 warnings=json.dumps(list(batch.warnings)),
+                period_start=batch.period[0].isoformat() if batch.period else None,
+                period_end=batch.period[1].isoformat() if batch.period else None,
             )
         )
         if accounts:
@@ -236,7 +271,7 @@ class SqliteLedgerRepository:
                 .where(schema.batches.c.id == batch.id)
                 .values(counts=json.dumps(counts, sort_keys=True), warnings=json.dumps(warnings))
             )
-        SqliteLedgerRepository._replace_snapshots(conn, balances, positions, coverage)
+        SqliteLedgerRepository._replace_snapshots(conn, balances, positions, valuations, coverage)
         SqliteLedgerRepository._upsert_rates(conn, rates)
         return result
 
@@ -306,25 +341,25 @@ class SqliteLedgerRepository:
         conn: Connection,
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
+        valuations: list[AccountValuation],
         coverage: list[SnapshotCoverage],
     ) -> None:
         # Last writer wins per (account, kind, as_of), also when the new snapshot is empty; see
         # docs/SPEC.md "Identity rules".
-        bal, pos, cov = schema.balances.c, schema.positions.c, schema.snapshot_coverage.c
+        cov = schema.snapshot_coverage.c
+        tables = {
+            SnapshotKind.BALANCES: schema.balances,
+            SnapshotKind.POSITIONS: schema.positions,
+            SnapshotKind.VALUATIONS: schema.valuations,
+        }
         for item in coverage:
             day = item.as_of.isoformat()
-            if item.kind is SnapshotKind.BALANCES:
-                conn.execute(
-                    delete(schema.balances).where(
-                        and_(bal.account_id == item.account_id, bal.as_of == day)
-                    )
+            table = tables[item.kind]
+            conn.execute(
+                delete(table).where(
+                    and_(table.c.account_id == item.account_id, table.c.as_of == day)
                 )
-            else:
-                conn.execute(
-                    delete(schema.positions).where(
-                        and_(pos.account_id == item.account_id, pos.as_of == day)
-                    )
-                )
+            )
             conn.execute(
                 delete(schema.snapshot_coverage).where(
                     and_(
@@ -359,6 +394,22 @@ class SqliteLedgerRepository:
                         "batch_id": b.batch_id,
                     }
                     for b in balances
+                ],
+            )
+        if valuations:
+            conn.execute(
+                schema.valuations.insert(),
+                [
+                    {
+                        "account_id": v.account_id,
+                        "as_of": v.as_of.isoformat(),
+                        "total_value": v.total_value.amount,
+                        "currency": v.total_value.currency,
+                        "cost": v.cost.amount if v.cost else None,
+                        "cost_currency": v.cost.currency if v.cost else None,
+                        "batch_id": v.batch_id,
+                    }
+                    for v in valuations
                 ],
             )
         if positions:
@@ -420,6 +471,7 @@ class SqliteLedgerRepository:
                 imported_at=datetime.fromisoformat(r[b.imported_at]),
                 counts=json.loads(r[b.counts]),
                 warnings=tuple(json.loads(r[b.warnings])),
+                period=_period_of(r[b.period_start], r[b.period_end]),
             )
             for r in rows
         ]
@@ -533,6 +585,33 @@ class SqliteLedgerRepository:
             for r in rows
         ]
 
+    def get_valuations(
+        self,
+        as_of: date | None = None,
+        account_id: str | None = None,
+    ) -> list[AccountValuation]:
+        v = schema.valuations.c
+        latest = _latest_covered(SnapshotKind.VALUATIONS, v.account_id, as_of)
+        stmt = select(schema.valuations).where(v.as_of == latest)
+        if account_id is not None:
+            stmt = stmt.where(v.account_id == account_id)
+        stmt = stmt.order_by(v.account_id, v.as_of)
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).mappings().all()
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading valuations") from None
+        return [
+            AccountValuation(
+                account_id=r[v.account_id],
+                as_of=date.fromisoformat(r[v.as_of]),
+                total_value=Money(r[v.total_value], r[v.currency]),
+                cost=_money_or_none(r[v.cost], r[v.cost_currency]),
+                batch_id=r[v.batch_id],
+            )
+            for r in rows
+        ]
+
     def get_coverage(
         self, as_of: date | None = None, kind: SnapshotKind | None = None
     ) -> list[SnapshotCoverage]:
@@ -581,9 +660,9 @@ class SqliteLedgerRepository:
     def latest_import_per_account(self) -> dict[str, datetime]:
         written = [
             select(t.c.account_id, t.c.batch_id)
-            for t in (schema.transactions, schema.balances, schema.positions)
+            for t in (schema.transactions, schema.balances, schema.positions, schema.valuations)
         ]
-        rows_of = written[0].union(written[1], written[2]).subquery("written")
+        rows_of = written[0].union(*written[1:]).subquery("written")
         stmt = (
             select(rows_of.c.account_id, func.max(schema.batches.c.imported_at))
             .join(schema.batches, schema.batches.c.id == rows_of.c.batch_id)

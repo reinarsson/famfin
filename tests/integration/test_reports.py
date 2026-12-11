@@ -487,7 +487,7 @@ def test_open_database_without_coverage_backfills_it_from_snapshot_rows(
         upgraded.close()
     SqliteLedgerRepository(db).close()  # reopening is idempotent
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_cash_last_import_ignores_reimport_whose_rows_were_all_skipped(
