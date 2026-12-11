@@ -6,8 +6,8 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from famfin.app.report_models import (
-    ACCOUNT_VALUATION_BUCKET,
     STALE_AFTER_DAYS,
+    AllocationBucket,
     CashRow,
     CashView,
     Converted,
@@ -22,6 +22,7 @@ from famfin.domain.model import (
     JOINT_OWNER,
     Account,
     AccountValuation,
+    AssetClass,
     BalanceSnapshot,
     PositionSnapshot,
     SnapshotCoverage,
@@ -56,11 +57,25 @@ class _Totals:
     by_currency: dict[str, list[Money]] = field(default_factory=lambda: defaultdict(list))
 
 
-# Base-currency parts of one account valuation; cash is None when a balance has no rate.
+# The one place base-minus-cash is computed: invested value and invested cost.
+def _less_cash(amount: Money | None, cash: Money | None) -> Money | None:
+    if amount is None or cash is None:
+        return None
+    return Money(amount.amount - cash.amount, amount.currency)
+
+
+# One account valuation in base currency, with the cash of the same date and rate; cash is None
+# when a balance has no rate.
 @dataclass(frozen=True)
 class _ValuationSplit:
+    valuation: AccountValuation
+    weight: Decimal
     total: Converted
     cash: Money | None
+
+    @property
+    def invested(self) -> Money | None:
+        return _less_cash(self.total.base, self.cash)
 
 
 class ReportService:
@@ -139,27 +154,21 @@ class ReportService:
             cost=None if valuation.cost is None else self._scale(valuation.cost, weight),
         )
 
+    # Cash is the account's latest balance on or before the valuation date, converted at that
+    # date, so total and cash share one date and one rate; see docs/SPEC.md "Views".
     def _split_valuation(
-        self,
-        valuation: AccountValuation,
-        balances: list[BalanceSnapshot],
-        collector: _Collector,
+        self, valuation: AccountValuation, weight: Decimal, collector: _Collector
     ) -> _ValuationSplit:
         total = self._convert(valuation.total_value, valuation.as_of, collector)
-        cash_parts = [self._convert(b.balance, b.as_of, collector) for b in balances]
-        if any(part.base is None for part in cash_parts):
-            return _ValuationSplit(total, None)
-        cash = sum((part.base.amount for part in cash_parts if part.base), Decimal(0))
-        return _ValuationSplit(total, Money(cash, self._base_currency))
-
-    @staticmethod
-    def _balances_by_account(
-        balances: list[tuple[BalanceSnapshot, Decimal]],
-    ) -> dict[str, list[BalanceSnapshot]]:
-        grouped: dict[str, list[BalanceSnapshot]] = defaultdict(list)
-        for balance, _ in balances:
-            grouped[balance.account_id].append(balance)
-        return grouped
+        balances = self._ledger.get_balances(as_of=valuation.as_of, account_id=valuation.account_id)
+        parts = [
+            self._convert(self._scale(b.balance, weight), valuation.as_of, collector)
+            for b in balances
+        ]
+        if any(part.base is None for part in parts):
+            return _ValuationSplit(valuation, weight, total, None)
+        cash = sum((part.base.amount for part in parts if part.base is not None), Decimal(0))
+        return _ValuationSplit(valuation, weight, total, Money(cash, self._base_currency))
 
     def _scoped_positions(
         self,
@@ -253,22 +262,15 @@ class ReportService:
     # Counts total_value only; its balance is split out as cash, the rest is investments. A missing
     # rate for either part excludes the whole account, never a rate of 1.
     def _book_valuation(
-        self,
-        totals: _Totals,
-        account: Account | None,
-        valuation: AccountValuation,
-        balances: list[BalanceSnapshot],
+        self, totals: _Totals, account: Account | None, split: _ValuationSplit
     ) -> None:
-        split = self._split_valuation(valuation, balances, totals.collector)
-        if split.total.base is None or split.cash is None:
+        invested = split.invested
+        if split.total.base is None or split.cash is None or invested is None:
             return
-        base = split.total.base
-        totals.by_owner[account.owner if account else UNKNOWN_OWNER].append(base)
+        totals.by_owner[account.owner if account else UNKNOWN_OWNER].append(split.total.base)
         totals.by_type[HoldingType.CASH].append(split.cash)
-        totals.by_type[HoldingType.INVESTMENTS].append(
-            Money(base.amount - split.cash.amount, self._base_currency)
-        )
-        totals.by_currency[valuation.total_value.currency].append(base)
+        totals.by_type[HoldingType.INVESTMENTS].append(invested)
+        totals.by_currency[split.valuation.total_value.currency].append(split.total.base)
 
     def net_worth(self, as_of: date | None = None, member: str | None = None) -> NetWorth:
         day = self._resolve_date(as_of)
@@ -277,14 +279,9 @@ class ReportService:
         valuations = self._scoped_valuations(day, accounts, member)
         valued = {v.account_id for v, _ in valuations}
         balances = self._scoped_balances(day, accounts, member)
-        by_account = self._balances_by_account(balances)
-        for valuation, _ in valuations:
-            self._book_valuation(
-                totals,
-                accounts.get(valuation.account_id),
-                valuation,
-                by_account[valuation.account_id],
-            )
+        for valuation, weight in valuations:
+            split = self._split_valuation(valuation, weight, totals.collector)
+            self._book_valuation(totals, accounts.get(valuation.account_id), split)
         for position, _ in self._scoped_positions(day, accounts, member, valued):
             account = accounts.get(position.account_id)
             self._book(
@@ -296,7 +293,12 @@ class ReportService:
             account = accounts.get(balance.account_id)
             self._book(totals, account, HoldingType.CASH, balance.balance, balance.as_of)
         all_coverage = self._ledger.get_coverage(as_of=day)
-        coverage = self._scoped_coverage(all_coverage, accounts, member)
+        # A valued account is dated by its valuation, not by older positions it no longer shows.
+        coverage = [
+            c
+            for c in self._scoped_coverage(all_coverage, accounts, member)
+            if not (c.kind is SnapshotKind.POSITIONS and c.account_id in valued)
+        ]
         covered = {c.account_id for c in all_coverage}
         # Configured accounts in the view with no snapshot on or before the date shown.
         not_included = sorted(
@@ -348,36 +350,29 @@ class ReportService:
         valued = {v.account_id for v, _ in valuations}
         positions = self._scoped_positions(day, accounts, member, valued)
         collector = _Collector(warnings=[])
-        by_account = self._balances_by_account(self._scoped_balances(day, accounts, member))
-        splits = [
-            (v, w, self._split_valuation(v, by_account[v.account_id], collector))
-            for v, w in valuations
-        ]
+        splits = [self._split_valuation(v, w, collector) for v, w in valuations]
         converted = [
             (p, w, self._convert(p.market_value, p.as_of, collector)) for p, w in positions
         ]
-        invested = [self._invested(split) for _, _, split in splits]
         total = self._sum(
             [v.base for _, _, v in converted if v.base is not None]
-            + [m for m in invested if m is not None]
+            + [s.invested for s in splits if s.invested is not None]
         )
-        by_class: dict[str, list[Money]] = defaultdict(list)
+        by_class: dict[AssetClass | AllocationBucket, list[Money]] = defaultdict(list)
         by_currency: dict[str, list[Money]] = defaultdict(list)
         rows: list[HoldingRow] = []
-        for (valuation, weight, split), money in zip(splits, invested, strict=True):
-            if money is not None:
-                by_class[ACCOUNT_VALUATION_BUCKET].append(money)
-                by_currency[valuation.total_value.currency].append(money)
-            account = accounts.get(valuation.account_id)
+        for split in splits:
+            if split.invested is not None:
+                by_class[AllocationBucket.ACCOUNT_VALUATION].append(split.invested)
+                by_currency[split.valuation.total_value.currency].append(split.invested)
+            account = accounts.get(split.valuation.account_id)
             rows.append(
                 self._valuation_row(
-                    valuation,
                     split,
-                    money,
                     total,
                     account,
                     collector,
-                    self._account_share(account, weight, member),
+                    self._account_share(account, split.weight, member),
                 )
             )
         for position, weight, value in converted:
@@ -411,34 +406,24 @@ class ReportService:
             stale_accounts=self._stale_aliases(coverage, accounts, day),
         )
 
-    def _invested(self, split: _ValuationSplit) -> Money | None:
-        if split.total.base is None or split.cash is None:
-            return None
-        return Money(split.total.base.amount - split.cash.amount, self._base_currency)
-
     # Cost less cash is the cost of what is invested; the gain is total value less cost either
     # way, and its percentage is relative to that invested cost. See docs/SPEC.md "Views".
     def _valuation_row(
         self,
-        valuation: AccountValuation,
         split: _ValuationSplit,
-        invested: Money | None,
         total: Money,
         account: Account | None,
         collector: _Collector,
         account_share: Decimal | None,
     ) -> HoldingRow:
+        valuation, invested = split.valuation, split.invested
         value = replace(split.total, base=invested)
         cost: Converted | None = None
         gain = None
         gain_pct = None
         if valuation.cost is not None:
             full_cost = self._convert(valuation.cost, valuation.as_of, collector, in_total=False)
-            invested_cost = None
-            if full_cost.base is not None and split.cash is not None:
-                invested_cost = Money(
-                    full_cost.base.amount - split.cash.amount, self._base_currency
-                )
+            invested_cost = _less_cash(full_cost.base, split.cash)
             cost = replace(full_cost, base=invested_cost)
             if invested is not None and invested_cost is not None:
                 gain = Money(invested.amount - invested_cost.amount, self._base_currency)

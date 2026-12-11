@@ -17,8 +17,13 @@ class HoldingType(enum.StrEnum):
     CASH = "cash"
 
 
-#: Allocation bucket of account valuations, which have no asset class; see docs/SPEC.md "Views".
-ACCOUNT_VALUATION_BUCKET = "account valuation"
+#: Row label of an account valuation in the investments view; see docs/SPEC.md "Views".
+ACCOUNT_VALUE_LABEL = "account value"
+
+
+# Allocation bucket of account valuations, which have no asset class; see docs/SPEC.md "Views".
+class AllocationBucket(enum.StrEnum):
+    ACCOUNT_VALUATION = "account valuation"
 
 
 class HoldingKind(enum.StrEnum):
@@ -57,12 +62,15 @@ class HoldingRow:
     account_share: Decimal | None = None
     kind: HoldingKind = HoldingKind.POSITION
 
+    @property
+    def is_valuation(self) -> bool:
+        return self.kind is HoldingKind.VALUATION
+
 
 @dataclass(frozen=True, kw_only=True)
 class Holdings:
     rows: list[HoldingRow]
-    # Keyed by asset class, plus ACCOUNT_VALUATION_BUCKET for account valuations.
-    by_asset_class: dict[str, Money]
+    by_asset_class: dict[AssetClass | AllocationBucket, Money]
     by_currency: dict[str, Money]
     total: Money
     complete: bool

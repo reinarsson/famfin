@@ -364,8 +364,9 @@ Local web pages, read-only on the ledger.
 - Account valuations: for an account with a covered valuation on or before the date shown, the
   valuation is the account's value and wins over everything else stored for it:
   - Net worth counts `total_value` only, never plus the account's balance. By type, cash is the
-    account's latest balance on or before the date (converted; none means zero) and investments
-    is `total_value` minus that cash. By owner and by currency use the total (by currency, the
+    account's latest balance on or before the valuation's date, converted at the valuation's
+    date like the total (none means zero), and investments is `total_value` minus that cash. A
+    balance newer than the valuation does not change the split (the cash view still lists it). By owner and by currency use the total (by currency, the
     valuation's currency). If the total or any of the balances has no rate, the whole account is
     excluded with the usual warning and incomplete flag, never treated as 1.
   - Positions of that account are ignored in net worth and in the investments view; a valuation
@@ -373,13 +374,14 @@ Local web pages, read-only on the ledger.
   - The investments view has one row per such account, labelled "account value", with no
     quantity or price (shown as a dash): value = total value minus cash, cost = cost minus cash
     (empty when the valuation has no cost), unrealized gain = value minus that cost, gain % =
-    gain divided by that cost when it is above zero, and its share of the portfolio within the
+    gain divided by that same cost (cost minus cash, not the original cost) when it is above zero, and its share of the portfolio within the
     view. Allocation by asset class has a separate bucket "account valuation" for these rows; by
     currency they use the valuation's currency.
   - The cash view lists the account's balance like any other.
   - Member and joint scaling multiplies total value, cost and cash by the account's weight;
     conversion happens at the valuation's `as_of`; stale accounts, not-included accounts, "data as
-    of" and the net worth series (a point on every valuation date) include valuation dates.
+    of" and the net worth series (a point on every valuation date) include valuation dates. Older
+    positions snapshots of a valued account are left out of "data as of" and the stale list.
 - Cash: balance per account and currency, value in base currency, age of the latest import for
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the

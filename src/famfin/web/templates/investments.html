@@ -20,8 +20,8 @@
   {% for row in report.rows %}
     <tr>
       <td>{{ row.account_alias }}{{ joint_label(row) }}</td>
-      {% if row.kind.value == "valuation" %}
-      <td>account value</td>
+      {% if row.is_valuation %}
+      <td>{{ ACCOUNT_VALUE_LABEL }}</td>
       <td>{{ ACCOUNT_VALUATION_BUCKET | label }}</td>
       {% else %}
       <td>{{ row.symbol }}</td>

@@ -258,7 +258,7 @@ def _snapshot_coverage(
     positions: list[PositionSnapshot],
     produced: set[str],
     batch_id: str,
-    valuations: list[AccountValuation] | None = None,
+    valuations: list[AccountValuation],
 ) -> list[SnapshotCoverage]:
     dates: dict[SnapshotKind, dict[str, set[date]]] = {
         kind: defaultdict(set) for kind in SnapshotKind
@@ -267,7 +267,7 @@ def _snapshot_coverage(
         dates[SnapshotKind.BALANCES][b.account_id].add(b.as_of)
     for p in positions:
         dates[SnapshotKind.POSITIONS][p.account_id].add(p.as_of)
-    for v in valuations or []:
+    for v in valuations:
         dates[SnapshotKind.VALUATIONS][v.account_id].add(v.as_of)
     account_ids = {account_id for by_account in dates.values() for account_id in by_account}
     covered: list[SnapshotCoverage] = []

@@ -13,7 +13,7 @@ from ledger_helpers import batch
 
 from famfin.adapters.ledger_fx import LedgerFxRates
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
-from famfin.app.report_models import ACCOUNT_VALUATION_BUCKET, HoldingKind, HoldingType
+from famfin.app.report_models import AllocationBucket, HoldingKind, HoldingType
 from famfin.app.reports import ReportService
 from famfin.domain.model import (
     Account,
@@ -398,6 +398,60 @@ def test_net_worth_series_has_a_point_on_each_valuation_date(
     ]
 
 
+def test_net_worth_cash_split_converts_the_older_balance_at_the_valuation_date_rate(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(
+        ledger,
+        valuations=[valuation(MANAGED_USD, D2, "1000", currency="USD")],
+        balances=[balance(MANAGED_USD, D1, "200", "USD")],
+        rates=[usd_rate(), FxRate(D2, "USD", "CHF", dec("0.4"), "b1")],
+    )
+    worth = service(ledger).net_worth()
+    # total 1000 * 0.4 = 400; cash 200 at the valuation date's 0.4 = 80, not 200 * 0.5
+    assert worth.total == chf("400")
+    assert worth.by_type == {HoldingType.INVESTMENTS: chf("320"), HoldingType.CASH: chf("80")}
+    (row,) = service(ledger).holdings().rows
+    assert row.value.base == chf("320")
+
+
+def test_net_worth_cash_split_ignores_a_balance_newer_than_the_valuation(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(
+        ledger,
+        valuations=[valuation(MANAGED, D1, "1000")],
+        balances=[balance(MANAGED, date(2025, 3, 20), "50")],
+    )
+    save(ledger, balances=[balance(MANAGED, D2, "200", batch_id="b2")], number=2)
+    worth = service(ledger).net_worth()
+    assert worth.total == chf("1000")
+    assert worth.by_type == {HoldingType.INVESTMENTS: chf("950"), HoldingType.CASH: chf("50")}
+    cash = service(ledger).cash()
+    assert [(r.account_alias, r.balance.base) for r in cash.rows] == [("Managed", chf("200"))]
+
+
+def test_net_worth_valued_account_with_old_positions_is_not_stale(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(ledger, positions=[position(MANAGED, date(2025, 3, 1), "7")])
+    save(ledger, valuations=[valuation(MANAGED, D2, "1000", batch_id="b2")], number=2)
+    worth = service(ledger).net_worth()
+    assert worth.stale_accounts == [] and worth.data_as_of == D2
+    assert service(ledger).holdings().stale_accounts == []
+
+
+def test_net_worth_newer_positions_of_a_valued_account_do_not_set_data_as_of(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(
+        ledger,
+        valuations=[valuation(MANAGED, D1, "1000")],
+        positions=[position(MANAGED, D2, "7")],
+    )
+    assert service(ledger).net_worth().data_as_of == D1
+
+
 # --- investments view ------------------------------------------------------------------------
 
 
@@ -419,7 +473,7 @@ def test_holdings_valuation_row_subtracts_cash_from_value_and_cost(
     assert row.gain_pct == dec("100") / dec("700")
     assert row.share == dec("1")
     assert holdings.total == chf("800")
-    assert holdings.by_asset_class == {ACCOUNT_VALUATION_BUCKET: chf("800")}
+    assert holdings.by_asset_class == {AllocationBucket.ACCOUNT_VALUATION: chf("800")}
     assert holdings.by_currency == {"CHF": chf("800")}
     assert holdings.data_as_of == D1 and holdings.complete
 
@@ -488,7 +542,7 @@ def test_holdings_valuation_row_shares_the_portfolio_with_positions(
     shares = {row.account_alias: row.share for row in holdings.rows}
     assert shares == {"Managed": dec("0.75"), "Main": dec("0.25")}
     assert holdings.by_asset_class == {
-        ACCOUNT_VALUATION_BUCKET: chf("300"),
+        AllocationBucket.ACCOUNT_VALUATION: chf("300"),
         AssetClass.STOCK: chf("100"),
     }
 
