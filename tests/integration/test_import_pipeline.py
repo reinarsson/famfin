@@ -465,6 +465,7 @@ def test_declared_source_is_preferred_among_candidates(home: Path) -> None:
     code, out = run("import")
     assert code == 1
     assert "matches no single configured account" in out and "ACC-0001234" not in out
+    assert "****234" in out
 
 
 def test_blueprint_not_listed_by_any_source_fails(home: Path) -> None:
