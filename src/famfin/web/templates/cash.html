@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import total %}
+{% block title %}Cash{% endblock %}
+{% block content %}
+<section class="headline">
+  <h2>Cash</h2>
+  <p class="big">{{ total(report.total, report.complete) }}</p>
+</section>
+<table class="wide">
+  <caption>Balances</caption>
+  <thead>
+    <tr>
+      <th>Account</th><th>Currency</th><th>As of</th><th class="num">Balance</th>
+      <th class="num">Value ({{ currency }})</th><th>Latest import</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in report.rows %}
+    <tr>
+      <td>{{ row.account_alias }}</td>
+      <td>{{ row.currency }}</td>
+      <td>{{ row.as_of.isoformat() }}</td>
+      <td class="num">{{ row.balance.native.amount | money }}</td>
+      <td class="num">{{ (row.balance.base.amount if row.balance.base else None) | money("no exchange rate " ~ row.currency ~ "/" ~ currency ~ "; not included") }}</td>
+      <td>{{ row.last_import | age(today) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">No balances imported</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

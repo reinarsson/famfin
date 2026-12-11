@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import total, breakdown %}
+{% block title %}Net worth{% endblock %}
+{% block content %}
+<section class="headline">
+  <h2>Net worth</h2>
+  <p class="big">{{ total(report.total, report.complete) }}</p>
+  {% if report.not_included %}
+  <p class="note">Not included in net worth (no balance or position data): {{ report.not_included | join(", ") }}</p>
+  {% endif %}
+</section>
+
+<section class="chart-section">
+  <div class="ranges" role="group" aria-label="Range">
+    {% for range in ranges %}
+    <button type="button" data-range="{{ range.value }}"{% if range == default_range %} class="active"{% endif %}>{{ range.value }}</button>
+    {% endfor %}
+  </div>
+  <p id="change" class="change" aria-live="polite"></p>
+  <div class="chart-box"><canvas id="networth-chart" data-series-url="/api/v1/net-worth/series" data-currency="{{ currency }}" data-range="{{ default_range.value }}"></canvas></div>
+  <noscript><p class="note">The chart needs JavaScript (served from this machine only).</p></noscript>
+</section>
+
+<section class="tables">
+  {{ breakdown("By owner", report.by_owner, currency, report.complete) }}
+  {{ breakdown("By type", report.by_type, currency, report.complete) }}
+  {{ breakdown("By currency", report.by_currency, currency, report.complete) }}
+</section>
+<script src="/static/chart.umd.min.js"></script>
+<script src="/static/networth.js"></script>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import total, breakdown %}
+{% block title %}Investments{% endblock %}
+{% block content %}
+<section class="headline">
+  <h2>Investments</h2>
+  <p class="big">{{ total(report.total, report.complete) }}</p>
+</section>
+<table class="wide">
+  <caption>Holdings</caption>
+  <thead>
+    <tr>
+      <th>Account</th><th>Symbol</th><th>Class</th><th>As of</th>
+      <th class="num">Quantity</th><th class="num">Price</th>
+      <th class="num">Value ({{ currency }})</th><th class="num">Cost ({{ currency }})</th>
+      <th class="num">Gain ({{ currency }})</th><th class="num">Gain %</th><th class="num">Share</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in report.rows %}
+    <tr>
+      <td>{{ row.account_alias }}</td>
+      <td>{{ row.symbol }}</td>
+      <td>{{ row.asset_class.value | label }}</td>
+      <td>{{ row.as_of.isoformat() }}</td>
+      <td class="num">{{ row.quantity | quantity }}</td>
+      <td class="num">{{ row.price.amount | price }} {{ row.price.currency }}</td>
+      <td class="num">{{ (row.value.base.amount if row.value.base else None) | money("no exchange rate " ~ row.value.native.currency ~ "/" ~ currency ~ "; not included") }}</td>
+      <td class="num">{% if row.cost is none %}{{ None | money("no cost basis") }}{% elif row.cost.base is none %}{{ None | money("no exchange rate for the cost") }}{% else %}{{ row.cost.base.amount | money }}{% endif %}</td>
+      <td class="num">{{ (row.gain.amount if row.gain else None) | money("no cost basis or no exchange rate") }}</td>
+      <td class="num">{{ row.gain_pct | percent("no cost basis or no exchange rate") }}</td>
+      <td class="num">{{ row.share | percent("no exchange rate") }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="11" class="empty">No positions imported</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<section class="tables">
+  {{ breakdown("Allocation by asset class", report.by_asset_class, currency, report.complete) }}
+  {{ breakdown("Allocation by currency", report.by_currency, currency, report.complete) }}
+</section>
+{% endblock %}
