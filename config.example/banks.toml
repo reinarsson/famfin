@@ -9,3 +9,12 @@
 # owner = "me"
 # currency = "CHF"
 # match = "1234"   # identifier suffix only, never the full number
+#
+# An account shared by the household: owner "joint". `share` is the part counted in each
+# member's view (0 < share <= 1; optional, default 0.5). Household totals count it at 100%.
+# [[example-bank.accounts]]
+# alias = "Joint account"
+# owner = "joint"
+# currency = "CHF"
+# match = "5678"
+# share = 0.5

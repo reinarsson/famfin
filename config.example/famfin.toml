@@ -6,5 +6,5 @@ base_currency = "CHF"
 blueprint_dirs = []
 
 [household]
-# Short ids used as `owner` on accounts.
+# Short ids used as `owner` on accounts. "joint" is reserved for shared accounts.
 members = ["me"]
