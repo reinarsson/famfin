@@ -321,16 +321,13 @@ def test_blueprint_key_value_table_only_keys_are_rejected(tmp_path: Path) -> Non
     assert "[balances] header_contains: only valid for layout table" in text
 
 
-def test_read_options_default_thousands_is_comma_unless_set(tmp_path: Path) -> None:
-    blueprint = load(tmp_path / "bps", "example-sheet-statement", STATEMENT_TOML)
-    assert blueprint.read_options.thousands_separator == ","
-    toml = STATEMENT_TOML.replace(
-        'null_values = ["-"]', 'null_values = ["-"]\nthousands_separator = ""'
-    )
-    assert (
-        load(tmp_path / "b2", "example-sheet-statement", toml).read_options.thousands_separator
-        == ""
-    )
+def test_read_options_thousands_separator_defaults_to_empty(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace('thousands_separator = ","\n', "")
+    blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
+    assert blueprint.read_options.thousands_separator == ""
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "1,50", None, 1]]
+    with pytest.raises(ValueError, match="field amount: not a valid number"):
+        XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
 
 
 def rewrite_member(path: Path, member: str, change: Any) -> None:
@@ -343,21 +340,20 @@ def rewrite_member(path: Path, member: str, change: Any) -> None:
             target.writestr(info, change(data) if info.filename == member else data)
 
 
-def test_read_options_comma_decimal_drops_default_thousands(tmp_path: Path) -> None:
+def test_parse_comma_decimal_separator_reads_text_numbers(tmp_path: Path) -> None:
     toml = STATEMENT_TOML.replace(
-        'null_values = ["-"]', 'null_values = ["-"]\ndecimal_separator = ","'
+        'thousands_separator = ","', 'decimal_separator = ","\nthousands_separator = "."'
     )
     blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
-    assert blueprint.read_options.thousands_separator == ""
-    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "1,50", None, "2,25"]]
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "1.234,50", None, "2,25"]]
     result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
-    assert result.transactions[0].amount.amount == Decimal("1.50")
+    assert result.transactions[0].amount.amount == Decimal("1234.50")
 
 
 def test_blueprint_equal_explicit_separators_are_rejected(tmp_path: Path) -> None:
     toml = STATEMENT_TOML.replace(
-        'null_values = ["-"]',
-        'null_values = ["-"]\ndecimal_separator = ","\nthousands_separator = ","',
+        'thousands_separator = ","',
+        'decimal_separator = ","\nthousands_separator = ","',
     )
     assert "must differ" in errors_for(tmp_path, toml)
 
@@ -594,3 +590,46 @@ def test_parse_key_value_section_reads_cross_sheet_label(tmp_path: Path) -> None
     missing = make_workbook(tmp_path / "m.xlsx", {"Summary": summary_rows(), "Other": [["x", 1]]})
     with pytest.raises(ValueError, match="sheet 'Other': label 'Ccy' not found"):
         XlsxParser().parse(missing, blueprint)
+
+
+def test_parse_per_field_decimals_override_keeps_precise_rate(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace(
+        'reference    = { column = "Ref", optional = true }',
+        'reference    = { column = "Ref", optional = true }\n'
+        'original_amount = { column = "Rate", decimals = 8 }\n'
+        'original_currency = { value = "EUR" }',
+    )
+    blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
+    activity = [
+        [*ACTIVITY_HEADER, "Rate"],
+        ["01/12/2026 10:00:00", "Fee", "x", 1.0000009, None, 1, 0.00634521],
+    ]
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
+    (tx,) = result.transactions
+    assert tx.original_amount is not None
+    assert str(tx.original_amount.amount) == "0.00634521"
+    assert str(tx.amount.amount) == "1.000001"  # the read default still rounds to 6
+
+
+def test_blueprint_field_decimals_outside_range_or_wrong_field_is_rejected(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace(
+        'amount       = { column = "Amount" }', 'amount = { column = "Amount", decimals = 19 }'
+    )
+    assert "less than or equal to 18" in errors_for(tmp_path, toml)
+    text_field = STATEMENT_TOML.replace(
+        'description  = { column = "Details", optional = true, strip = true }',
+        'description  = { column = "Details", decimals = 2 }',
+    )
+    assert "decimals only applies to number fields of kind xlsx" in errors_for(tmp_path, text_field)
+
+
+def test_open_workbook_defusedxml_disabled_is_refused(
+    tmp_path: Path, bp: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = statement(tmp_path / "in.xlsx")
+    monkeypatch.setattr(openpyxl, "DEFUSEDXML", False)
+    with pytest.raises(ValueError, match="requires defusedxml") as caught:
+        XlsxParser().parse(path, bp)
+    assert "example-sheet-statement@1" in str(caught.value)
+    loader = BlueprintLoader([bp_dir(tmp_path)], include_builtin=False)
+    assert "requires defusedxml" in loader.detect_with_reason(path)[1]

@@ -27,6 +27,7 @@ required_sheets = ["Summary", "Activity"]
 
 [read]
 null_values = ["-"]
+thousands_separator = ","
 negative_brackets = true
 date_format = "%d/%m/%Y %H:%M:%S"
 

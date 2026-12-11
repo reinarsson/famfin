@@ -49,7 +49,8 @@ truth; when they disagree, this file wins and the others are updated.
 - S5 No real identifiers in docs, logs or error messages. Account identifiers are matched by
   suffix and shown masked (for example `****567`).
 - S6 XML is parsed with `defusedxml`. The XML inside xlsx workbooks is parsed by `openpyxl`, which
-  uses `defusedxml` when it is installed (it is a dependency). Workbooks are opened read-only and
+  goes through `defusedxml` while `openpyxl.DEFUSEDXML` is true; famfin refuses to read a workbook
+  when that is disabled (for example by `OPENPYXL_DEFUSEDXML=False`). Workbooks are opened read-only and
   refused above a size limit (20 MiB, and 200 MiB uncompressed).
 - S7 The web UI binds to 127.0.0.1 only and accepts only Host headers `127.0.0.1:<port>` and
   `localhost:<port>` (DNS-rebinding protection, for example Starlette `TrustedHostMiddleware`).

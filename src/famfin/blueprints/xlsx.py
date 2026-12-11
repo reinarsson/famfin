@@ -70,6 +70,8 @@ def _check_size(path: Path) -> None:
 @contextmanager
 def open_workbook(path: Path) -> Iterator[Workbook]:
     """Open read-only with cached values; openpyxl parses its XML with defusedxml (S6)."""
+    if openpyxl.DEFUSEDXML is not True:  # OPENPYXL_DEFUSEDXML=False turns the protection off (S6)
+        raise WorkbookRefused("xlsx reading requires defusedxml")
     _check_size(path)
     try:
         workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -151,6 +153,10 @@ def _brackets(text: str) -> str:
     return text
 
 
+def _decimals(mapping: FieldMapping, opts: Read) -> int:
+    return opts.decimals if mapping.decimals is None else mapping.decimals
+
+
 def convert_cell(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) -> Any:
     """Turn one cell into the typed value of a canonical field; messages never hold the cell."""
     if isinstance(cell, str) and cell.strip() in opts.null_values:
@@ -159,7 +165,9 @@ def convert_cell(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) 
         raise FieldError("boolean cell is not valid")
     typed_decimal = field_name in DECIMAL_FIELDS
     if typed_decimal and isinstance(cell, int | float):
-        number = Decimal(cell) if isinstance(cell, int) else _quantize(cell, opts.decimals)
+        number = (
+            Decimal(cell) if isinstance(cell, int) else _quantize(cell, _decimals(mapping, opts))
+        )
         return -number if mapping.sign == "invert" else number
     if field_name in DATE_FIELDS and isinstance(cell, datetime | date):
         return cell.date() if isinstance(cell, datetime) else cell
@@ -181,7 +189,7 @@ def convert_cell(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) 
 def _convert_other(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) -> Any:
     if isinstance(cell, int | float) and field_name not in DATE_FIELDS:
         # A number in a text field (an identifier typed as a number): keep digits, no float noise.
-        text = _number_text(cell, opts.decimals)
+        text = _number_text(cell, _decimals(mapping, opts))
         return convert(field_name, mapping, clean(mapping, text))
     raise FieldError("cell type does not fit the field")
 

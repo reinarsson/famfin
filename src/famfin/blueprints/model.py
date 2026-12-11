@@ -67,9 +67,6 @@ DECIMAL_FIELDS = frozenset(
 LAYOUT_TABLE = "table"
 LAYOUT_KEY_VALUE = "key_value"
 
-#: Default for xlsx `[read] thousands_separator` (text cells only; numeric cells need none).
-XLSX_DEFAULT_THOUSANDS = ","
-
 #: Upper bound for xlsx `[read] decimals`; Decimal quantizing beyond it is pointless.
 MAX_XLSX_DECIMALS = 18
 
@@ -246,6 +243,7 @@ class FieldMapping(BaseModel):
     label: str | None = None
     sheet: str | None = None
     sign: Literal["invert"] | None = None
+    decimals: Annotated[int, Field(ge=0, le=MAX_XLSX_DECIMALS)] | None = None
     optional: bool = False
     date_format: str | None = None
     strip: bool = False
@@ -387,14 +385,7 @@ class Blueprint(BaseModel):
 
     @property
     def read_options(self) -> Read:
-        opts = self.read or Read()
-        if self.kind == "xlsx" and "thousands_separator" not in opts.model_fields_set:
-            # A comma decimal separator leaves no default thousands separator (docs/blueprints.md).
-            default = (
-                "" if opts.decimal_separator == XLSX_DEFAULT_THOUSANDS else XLSX_DEFAULT_THOUSANDS
-            )
-            return Read.model_validate({**opts.model_dump(), "thousands_separator": default})
-        return opts
+        return self.read or Read()
 
     def section(self, record_type: RecordType) -> Section | None:
         found: Section | None = getattr(self, record_type)
@@ -551,6 +542,10 @@ class Blueprint(BaseModel):
                     problems.append(f"{where}: debit_column and credit_column only map amount")
                 if mapping.sign is not None and field_name not in DECIMAL_FIELDS:
                     problems.append(f"{where}: sign only applies to number fields")
+                if mapping.decimals is not None and (
+                    kind != "xlsx" or field_name not in DECIMAL_FIELDS
+                ):
+                    problems.append(f"{where}: decimals only applies to number fields of kind xlsx")
         for field_name in sec.container_fields:
             if field_name in sec.fields:
                 problems.append(

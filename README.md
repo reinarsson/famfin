@@ -192,7 +192,8 @@ Blueprints for an institution's own format belong in a private folder outside th
 - Account identifiers are matched by suffix and only ever shown masked. Error messages never
   contain account identifiers or amounts from an export.
 - XML is parsed with `defusedxml`, with DTDs forbidden; xlsx workbooks are read through `openpyxl`
-  (read-only, size-limited, `defusedxml` active).
+  (read-only, size-limited; parsed through `defusedxml`, and reading is refused if that is
+  disabled).
 - Never commit real exports or the database. Only sanitized samples belong next to blueprints.
 
 See [SECURITY.md](SECURITY.md) for reporting a vulnerability.

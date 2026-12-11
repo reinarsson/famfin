@@ -114,15 +114,18 @@ and refuses files above 20 MiB. A section names a `sheet` and a `layout`:
 Cells: a number cell becomes a `Decimal` (an integer exactly; a float through its shortest
 text form, rounded half-even to `decimals`, default 6, so no binary noise); a boolean is an
 error. Text cells equal to a `null_values` entry are empty for every field; text numbers use
-`decimal_separator` (`.`) and `thousands_separator` (`,`), and with `negative_brackets = true`
+`decimal_separator` (`.`) and `thousands_separator` (empty unless set, as for delimited files;
+`"1,50"` without a configured separator fails instead of becoming 150), and with `negative_brackets = true`
 `(12.50)` is `-12.50`. Date cells are used as dates (time dropped); text dates use the field's
 `date_format`, else `[read] date_format`. Text fields take text cells and, for number cells,
-their digits. `decimals` is 0 to 18. Detection opens the workbook read-only and checks `required_sheets`, which
+their digits. `decimals` is 0 to 18. Float values with more digits than `decimals` are rounded, so mappings of
+rates or fractional quantities should set a higher `decimals`, per field
+(`rate = { column = "Rate", decimals = 8 }`, overriding `[read] decimals`). Detection opens the workbook read-only and checks `required_sheets`, which
 is required and must list every sheet the blueprint uses (sections, account, `sheet` mappings). A
 mapped header or label that occurs more than once is an error. `optional = true` on a label
 mapping makes a missing label, or one with no value to its right, empty. The value of a label is
 the next non-empty cell to its right in the same row, so a blank value cell makes the lookup take
-the cell after it. With a comma `decimal_separator` the default `thousands_separator` is empty.
+the cell after it.
 Errors name the sheet, row or label and field, never cell values.
 
 ```toml
@@ -139,6 +142,7 @@ required_sheets = ["Summary", "Activity"]
 
 [read]
 null_values = ["-"]
+thousands_separator = ","   # for text numbers like "1,234.50"
 negative_brackets = true
 date_format = "%d/%m/%Y %H:%M:%S"   # for text dates
 
