@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,9 +28,16 @@ def resolve_inbox(home: Path, configured: object) -> Path:
         raise ConfigError(f"famfin.toml: inbox: cannot resolve path '{configured}'") from None
 
 
-# docs/SPEC.md Configuration: only <home>/inbox may sit inside the home.
+def _same_place(first: Path, second: Path) -> bool:
+    return os.path.normcase(str(first)) == os.path.normcase(str(second))
+
+
+# docs/SPEC.md Configuration: only <home>/inbox may sit inside the home. Compared with normcase
+# so letter case cannot bypass the rule on case-insensitive file systems.
 def _refuse_inside_home(inbox: Path, home: Path, shown: str) -> None:
-    if inbox != home / _INBOX_DIR and inbox.is_relative_to(home):
+    if _same_place(inbox, home / _INBOX_DIR):
+        return
+    if any(_same_place(candidate, home) for candidate in (inbox, *inbox.parents)):
         raise InboxError(
             f"the inbox '{shown}' must not be inside the famfin home except <home>/inbox"
         )

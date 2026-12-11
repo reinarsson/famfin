@@ -237,3 +237,12 @@ def test_import_wrong_shaped_inbox_fails_only_inbox_import(
     loose = write(tmp_path, "report.xml", bp_samples.BROKER_XML)
     assert run("import", str(loose))[0] == 0
     assert run("blueprints", "list")[0] == 0
+
+
+def test_checked_inbox_home_path_in_other_letter_case_is_refused(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("famfin.config.inbox.os.path.normcase", str.lower)
+    shouted = home.parent / "HOME" / "Data"
+    with pytest.raises(InboxError, match="must not be inside the famfin home"):
+        checked_inbox(home, shouted.as_posix())
