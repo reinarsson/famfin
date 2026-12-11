@@ -545,3 +545,28 @@ def test_net_worth_unknown_account_owner_is_bucketed_under_unknown_label(
 
 def test_system_clock_today_returns_a_date() -> None:
     assert isinstance(SystemClock().today(), date)
+
+
+def test_net_worth_historical_date_measures_staleness_against_that_date(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(
+        ledger,
+        balances=[
+            balance(ANN, date(2025, 2, 10), "1", "CHF"),
+            balance(BOB, date(2025, 2, 1), "1", "CHF"),
+        ],
+    )
+    worth = service(ledger).net_worth(date(2025, 2, 10))
+    assert worth.stale_accounts == ["Broker B"]
+    assert service(ledger).net_worth(date(2025, 2, 8)).stale_accounts == []
+    assert service(ledger).cash(date(2025, 2, 10)).stale_accounts == ["Broker B"]
+
+
+def test_save_batch_explicit_empty_coverage_still_replaces_and_exposes_rows(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(ledger, balances=[balance(ANN, D1, "1", "CHF")])
+    newer = replace(balance(ANN, D1, "2", "CHF"), batch_id="b2")
+    ledger.save_batch(batch(2, sha="2" * 64), [], [newer], [], [ANN], rates=[], coverage=[])
+    assert [b.balance.amount for b in ledger.get_balances()] == [dec("2")]

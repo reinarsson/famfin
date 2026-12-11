@@ -285,7 +285,7 @@ deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match 
 Local web pages, read-only on the ledger.
 - All values are in the base currency from `famfin.toml`. Every page shows "data as of" (the
   latest snapshot date shown) and flags accounts whose latest snapshot is more than 7 days older
-  than today (today from the injected Clock). Accounts are shown by alias; identifiers only
+  than the date shown (today by default, from the injected Clock). Accounts are shown by alias; identifiers only
   masked (S5).
 - Net worth: total; by owner; by type (investments = market value of positions; cash = all
   balance snapshots, including cash held at a broker); by currency. Line chart in the base

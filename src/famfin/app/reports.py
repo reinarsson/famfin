@@ -85,9 +85,6 @@ class ReportService:
             base=Money(native.amount * quote.rate, base),
         )
 
-    def _is_stale(self, snapshot_date: date) -> bool:
-        return (self._clock.today() - snapshot_date).days > STALE_AFTER_DAYS
-
     def _account_lookup(self) -> dict[str, Account]:
         known = {a.id: a for a in self._ledger.accounts()}
         known.update({a.id: a for a in self._configured or []})
@@ -99,10 +96,12 @@ class ReportService:
     def _sum(self, values: list[Money]) -> Money:
         return Money(sum((v.amount for v in values), Decimal(0)), self._base_currency)
 
+    # Staleness is measured against the date shown, so historical reports are not all stale.
+    @staticmethod
     def _stale_aliases(
-        self, coverage: list[SnapshotCoverage], accounts: dict[str, Account]
+        coverage: list[SnapshotCoverage], accounts: dict[str, Account], day: date
     ) -> list[str]:
-        stale = {c.account_id for c in coverage if self._is_stale(c.as_of)}
+        stale = {c.account_id for c in coverage if (day - c.as_of).days > STALE_AFTER_DAYS}
         return sorted(accounts[a].alias if a in accounts else a for a in stale)
 
     def _book(
@@ -145,7 +144,7 @@ class ReportService:
             complete=totals.collector.complete,
             warnings=totals.collector.warnings,
             data_as_of=max((c.as_of for c in coverage), default=None),
-            stale_accounts=self._stale_aliases(coverage, accounts),
+            stale_accounts=self._stale_aliases(coverage, accounts, day),
             not_included=not_included,
         )
 
@@ -185,7 +184,7 @@ class ReportService:
             warnings=collector.warnings,
             data_as_of=self._data_as_of(day, SnapshotKind.POSITIONS),
             stale_accounts=self._stale_aliases(
-                self._ledger.get_coverage(day, SnapshotKind.POSITIONS), accounts
+                self._ledger.get_coverage(day, SnapshotKind.POSITIONS), accounts, day
             ),
         )
 
@@ -252,7 +251,7 @@ class ReportService:
             warnings=collector.warnings,
             data_as_of=self._data_as_of(day, SnapshotKind.BALANCES),
             stale_accounts=self._stale_aliases(
-                self._ledger.get_coverage(day, SnapshotKind.BALANCES), accounts
+                self._ledger.get_coverage(day, SnapshotKind.BALANCES), accounts, day
             ),
         )
 
