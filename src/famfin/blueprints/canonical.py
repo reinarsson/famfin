@@ -74,13 +74,26 @@ def to_canonical(result: ParseResult) -> dict[str, Any]:
         }
         for p in result.positions
     ]
-    return {
+    canonical: dict[str, Any] = {
         "accounts": sorted(accounts, key=lambda a: a["key"]),
         "transactions": _sorted(transactions),
         "balances": _sorted(balances),
         "positions": _sorted(positions),
-        "warnings": list(result.warnings),
     }
+    if result.rates:  # absent otherwise, so approved outputs of older blueprints stay identical
+        canonical["rates"] = _sorted(
+            [
+                {
+                    "as_of": _iso(r.as_of),
+                    "from_currency": r.from_currency,
+                    "to_currency": r.to_currency,
+                    "rate": _dec(r.rate),
+                }
+                for r in result.rates
+            ]
+        )
+    canonical["warnings"] = list(result.warnings)
+    return canonical
 
 
 def to_json(result: ParseResult) -> str:

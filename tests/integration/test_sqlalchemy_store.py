@@ -67,6 +67,7 @@ def test_get_positions_every_filter_combination(repo: SqliteLedgerRepository) ->
             replace(pos("4", day=d2), account_id=other.id),
         ],
         [ACCOUNT, other],
+        rates=[],
     )
 
     def got(
@@ -92,16 +93,18 @@ def test_same_day_identical_transactions_in_one_file_are_both_kept(
     first = replace(txn(""), id="", batch_id="")
     stamped = Deduplicator().deduplicate([first, first], batch(1))
     assert stamped[0].fingerprint != stamped[1].fingerprint
-    result = repo.save_batch(batch(1), stamped, [], [], [ACCOUNT])
+    result = repo.save_batch(batch(1), stamped, [], [], [ACCOUNT], rates=[])
     assert (result.transactions_inserted, result.transactions_skipped) == (2, 0)
     assert repo.list_batches()[0].counts == {"positions": 1, "transactions": 2}
 
 
 def test_overlapping_reimport_inserts_only_new_rows(repo: SqliteLedgerRepository, db: Path) -> None:
-    first = repo.save_batch(batch(1), [txn("f1"), txn("f2"), txn("f3")], [], [], [ACCOUNT])
+    first = repo.save_batch(
+        batch(1), [txn("f1"), txn("f2"), txn("f3")], [], [], [ACCOUNT], rates=[]
+    )
     assert (first.transactions_inserted, first.transactions_skipped) == (3, 0)
     overlap = [txn("f2", "b2"), txn("f3", "b2"), txn("f4", "b2")]
-    second = repo.save_batch(batch(2, sha="c" * 64), overlap, [], [], [ACCOUNT])
+    second = repo.save_batch(batch(2, sha="c" * 64), overlap, [], [], [ACCOUNT], rates=[])
     assert (second.transactions_inserted, second.transactions_skipped) == (1, 2)
     assert stored_fingerprints(db) == {"f1", "f2", "f3", "f4"}
     newest, oldest = repo.list_batches()
@@ -119,7 +122,7 @@ def test_decimal_text_round_trip_and_float_rejection(
 ) -> None:
     exact = Decimal("0.123456789012345678901234567890")
     repo.save_batch(
-        batch(1), [txn("f1", amount="5.000")], [bal("1E+3")], [pos(str(exact))], [ACCOUNT]
+        batch(1), [txn("f1", amount="5.000")], [bal("1E+3")], [pos(str(exact))], [ACCOUNT], rates=[]
     )
     [p] = repo.get_positions()
     assert p.quantity == exact and str(p.quantity) == str(exact)
@@ -161,17 +164,17 @@ def test_opens_database_created_with_previous_schema(db: Path) -> None:
     repo = SqliteLedgerRepository(db)
     assert repo.accounts() == [ACCOUNT]
     assert repo.batch_exists("e" * 64, "demo-csv", 1)
-    result = repo.save_batch(batch(1), [txn("f0"), txn("f1")], [], [pos("1")], [ACCOUNT])
+    result = repo.save_batch(batch(1), [txn("f0"), txn("f1")], [], [pos("1")], [ACCOUNT], rates=[])
     assert (result.transactions_inserted, result.transactions_skipped) == (1, 1)
     assert [p.quantity for p in repo.get_positions()] == [1]
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_foreign_keys_enforced(repo: SqliteLedgerRepository) -> None:
     orphan = replace(txn("f1"), account_id="nobody")
     with pytest.raises(LedgerError):
-        repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT])
+        repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT], rates=[])
     assert repo.list_batches() == []
 
 
@@ -191,14 +194,14 @@ def test_schema_creation_is_all_or_nothing(db: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.undo()
     SqliteLedgerRepository(db).close()  # a clean retry creates everything
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_ledger_errors_carry_no_values(repo: SqliteLedgerRepository) -> None:
     secret = "SENTINEL-DESCRIPTION-91827"
     orphan = replace(txn("f1"), account_id="nobody", description=secret)
     with pytest.raises(LedgerError) as caught:
-        repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT])
+        repo.save_batch(batch(1), [orphan], [], [], [ACCOUNT], rates=[])
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
     assert secret not in str(caught.value)

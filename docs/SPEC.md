@@ -48,21 +48,23 @@ truth; when they disagree, this file wins and the others are updated.
 - S5 No real identifiers in docs, logs or error messages. Account identifiers are matched by
   suffix and shown masked (for example `****567`).
 - S6 XML is parsed with `defusedxml`.
-- S7 The web UI binds to 127.0.0.1 only.
+- S7 The web UI binds to 127.0.0.1 only and accepts only Host headers `127.0.0.1:<port>` and
+  `localhost:<port>` (DNS-rebinding protection, for example Starlette `TrustedHostMiddleware`).
 - S8 AI tooling sees code, blueprints and sanitized samples only, never the famfin home.
 
 ## Layout
 ```
 src/famfin/
   domain/        canonical model: Money, Source, Account, Transaction, snapshots, ImportBatch
-  ports/         Protocols: FileStore, BlueprintStore, Parser, LedgerRepository, AccountResolver, FxRates
+  ports/         Protocols: FileStore, BlueprintStore, Parser, LedgerRepository, AccountResolver, FxRates,
+                 Clock (`today()`, injected so reports are testable)
   blueprints/    Blueprint model (pydantic), loader, interpreters: delimited, xml
   parsers/       code parsers for standard formats: camt053
   app/           ImportService, ParserRegistry, processors, ReportService
   adapters/      filesystem store, SQLite repository
   config/        famfin home resolution and guard, TOML config loader
   cli/           typer commands
-  web/           FastAPI app (v0.3)
+  web/           FastAPI app (v0.3): Jinja2 templates, vendored Chart.js, no build step, no external requests
 private/         gitignored, local git: docs/, blueprints/, fixtures/
 ```
 
@@ -75,7 +77,8 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
   `alias`, `owner` (must be in `household.members`), `currency` and `match` (the identifier suffix
   that links rows in an export to this account). An account may set `kind` (free text; defaults
   by category). The account id is `<source id>-<alias slug>` and must be unique across all sources.
-- `famfin.toml` also holds `schema_version` (currently 1). In `other.toml` a source may set
+- `famfin.toml` also holds `schema_version`, the config version (currently 1; not the database
+  `user_version`). In `other.toml` a source may set
   `category` to `receipts`, `reference_data` (default) or `payment_account`; the other files take
   their category from the file name (banks, cards, investments = broker).
 - `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
@@ -93,7 +96,10 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - PositionSnapshot(account_id, as_of, instrument: Instrument, quantity, price: Money,
   market_value: Money, cost_basis: Money | None, batch_id)
 - Instrument(symbol, isin | None, asset_class, currency)
-- ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts, warnings)
+- ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts, warnings);
+  counts cover transactions, balances, positions and rates
+- FxRate(as_of, from_currency, to_currency, rate: Decimal, batch_id): 1 unit of from_currency =
+  rate units of to_currency
 - Category(id, name, parent_id), Transfer(id, outgoing, incoming), Receipt(id, file, date, total, transaction_id) (v0.4+)
 
 Identity rules:
@@ -110,6 +116,26 @@ Identity rules:
   replaces the whole snapshot of every (account, as_of) it contains (last writer wins): rows of
   that snapshot missing from the newer import are removed. Snapshots are replaced, never
   deduplicated.
+- FX rates are unique per (as_of, from_currency, to_currency) and are not tied to an account. A
+  newer import replaces the stored rate (upsert). Within one file identical duplicates collapse
+  (multi-statement files repeat the table); two different rates for the same key fail the file,
+  the reason naming the pair and date, never the rate. `rate` must be greater than 0,
+  currencies are 3 letters, uppercased, and from and to must differ.
+- In v0.3 only blueprint exports supply rates. v0.4 (dedicated FX sources) adds a source
+  priority so the stored result does not depend on import order.
+
+### Currency conversion
+A blueprint may produce a `rates` record type (as_of, from_currency, to_currency, rate), where
+1 unit of from_currency = rate units of to_currency. Reports convert at report time with the
+`FxRates` port, as of the date being shown:
+- Same currency: exactly 1.
+- Otherwise whichever is newer of the latest direct rate and the inverse of the latest reverse
+  rate, both on or before the date; the direct rate wins a tie. No cross rates in v0.3.
+- If the rate used is more than 7 days older than the valuation date (the stale-account
+  threshold), the converted value is still shown and a warning names the pair and the rate's
+  date.
+- A missing rate leaves the converted value empty, adds a warning naming the currency pair and
+  date, and marks the total as incomplete. It is never dropped silently and never treated as 1.
 
 ### Planned model changes (v0.4): transaction types
 
@@ -143,18 +169,21 @@ Rules:
 - Storage: class-table inheritance. `transactions` holds the base columns plus a `type`
   discriminator; `cash_transactions` and `trades` hold the type-specific columns, one row per
   transaction id. Cash-flow queries read `transactions` only.
-- Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); schema
-  version 2.
+- Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); database
+  schema version 3, upgraded from version 1 or 2.
 
 ## Storage
 - SQLite through SQLAlchemy Core (no ORM). All tables are `Table` objects on one `MetaData` in
   `adapters/sqlite_schema.py`; queries are composed with `select().where()`, never built as strings.
 - Money amounts and quantities use the `DecimalText` type: TEXT in SQLite, `Decimal` in Python,
   exact round trip, float rejected. Never `Numeric` or `Float`.
-- `PRAGMA user_version` holds the schema version (1) and `PRAGMA foreign_keys=ON` is set on every
-  connection. A database with a newer version is refused.
+- `PRAGMA user_version` holds the database schema version (2) and `PRAGMA foreign_keys=ON` is set
+  on every connection. A database with a newer version is refused.
 - SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
   versions are refused with a clear error.
+- `fx_rates` table (v0.3) keyed by (as_of, from_currency, to_currency). A version-1 database is
+  upgraded to 2 on open in one transaction (create `fx_rates`, then set `user_version = 2`).
+  Version 1 is the only version upgraded; a newer version is refused.
 - `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
   are updated to what was actually inserted, and each (account, as_of) snapshot present is
   deleted and re-inserted. Database errors surface as `LedgerError`.
@@ -217,10 +246,15 @@ Details:
 - Transactions get an occurrence counter per identical (account, booking date, amount and
   currency, normalized description) in file order, so genuine same-day duplicates are kept while rows
   already stored by an overlapping export are dropped. The count of skipped rows is a batch warning.
+- Rates in a file are upserted by (as_of, from_currency, to_currency); the batch stores the number
+  of rates written (inserted or updated). A file without accounts (rates only) is archived under
+  the blueprint's declared source if it is a candidate, else the only candidate source; with
+  several candidates the file fails.
 - Positions and balances in a file replace the stored snapshot of each (account, as_of) they
   contain.
 - `famfin show positions --date D` shows, per account, the latest snapshot on or before D.
-- Archive year: the year of the latest record date in the file (as_of or booking date).
+- Archive year: the year of the latest record date in the file (as_of or booking date; rate
+  dates count too).
 - File names are masked in the stored batch and in output: every run of 5 or more digits keeps
   only its last 3 (`statement_12345678.xml` becomes `statement_****678.xml`). The archived file
   keeps its original name.
@@ -235,11 +269,38 @@ holds more than one `sample.*`, and reminds the owner to commit in the private r
 Processors, in order (each a class behind the `Processor` port):
 deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match receipts (v0.5).
 
+## Views (v0.3)
+Local web pages, read-only on the ledger.
+- All values are in the base currency from `famfin.toml`. Every page shows "data as of" (the
+  latest snapshot date shown) and flags accounts whose latest snapshot is more than 7 days older
+  than today (today from the injected Clock). Accounts are shown by alias; identifiers only
+  masked (S5).
+- Net worth: total; by owner; by type (investments = market value of positions; cash = all
+  balance snapshots, including cash held at a broker); by currency. Line chart in the base
+  currency with a date axis, hover value, change over the selected range; ranges 1M, 3M, YTD,
+  All. One point per date on which any snapshot exists; each point sums the latest snapshot per
+  account on or before that date. "Latest snapshot" is taken per (account, record type): the
+  latest positions snapshot and the latest balance snapshot of each account, each on or before
+  the date. Stale accounts keep contributing their latest values and are flagged. Configured
+  accounts with no snapshot at all are listed as "not included in net worth" (for example
+  card accounts that only import transactions).
+- Investments: holdings per account with symbol, quantity, price, value in base currency, cost,
+  unrealized gain (amount and %; empty when the source gives no cost basis) and share of
+  portfolio. Allocation by asset class and by currency.
+- Cash: balance per account and currency, value in base currency, age of the latest import for
+  that account.
+- Conversion follows "Currency conversion"; an incomplete total is labelled as such and the
+  warnings are listed on the page.
+- Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (date,
+  value), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
+
 ## CLI (v0.1)
 - famfin init
 - famfin import [<file>] [--blueprint <id>@<n>]
 - famfin batches list
 - famfin show positions [--date YYYY-MM-DD] [--account <alias>]
+- famfin serve [--port N] (v0.3): web UI, default port 8000, always bound to 127.0.0.1 with the
+  Host check of S7
 - famfin blueprints list | validate | test <id|id@n> [--file <path>] [--fixtures <dir>]
   | approve <id> | schema [--output <path>]
   - `list`, `validate` and `test` take a repeatable `--dir <path>` for extra blueprint directories.
@@ -256,9 +317,11 @@ deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match 
 - v0.1 import engine, blueprint model and interpreters (delimited, xml), SQLite, first broker
   source: end-of-day positions from an XML activity report
 - v0.2 bank and card sources from CSV exports: transactions, balances, deduplication; sanitizer tool
-- v0.3 local web UI: positions, net worth, transactions
-- v0.4 transfer matching, rule-based categories, FX rates from downloaded files, multi-currency
-  reports; transaction types Trade and CashTransaction (see "Planned model changes") with the
+- v0.3 local web UI (net worth, investments, cash) plus FX rates from `rates` sections in blueprint
+  exports
+- v0.4 transfer matching, rule-based categories, the transactions view, FX rates from downloaded
+  rate files (dedicated FX sources, with a source priority), multi-currency reports; transaction
+  types Trade and CashTransaction (see "Planned model changes") with the
   broker's trade and cash-activity sections (dividends, withholding tax, deposits, fees) in a new
   blueprint version; investment views: trade history, realized gains, dividends, fees, performance
   net of deposits

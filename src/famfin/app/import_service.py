@@ -11,7 +11,14 @@ from famfin.app.registry import ParserRegistry
 from famfin.blueprints.canonical import mask
 from famfin.blueprints.model import Blueprint
 from famfin.domain.masking import mask_file_name
-from famfin.domain.model import Account, BalanceSnapshot, ImportBatch, PositionSnapshot, Transaction
+from famfin.domain.model import (
+    Account,
+    BalanceSnapshot,
+    FxRate,
+    ImportBatch,
+    PositionSnapshot,
+    Transaction,
+)
 from famfin.ports import (
     AccountResolver,
     BlueprintStore,
@@ -142,14 +149,27 @@ class ImportService:
             for p in result.positions
         ]
         _reject_duplicate_snapshots(balances, positions)
+        source_id = _archive_source(accounts, blueprint.blueprint.source, sources)
+        rates = _collapse_rates([replace(r, batch_id=batch_id) for r in result.rates])
         pending, stamped = self._build_batch(
-            batch_id, sha, shown, blueprint, result.warnings, transactions, balances, positions
+            batch_id,
+            sha,
+            shown,
+            blueprint,
+            result.warnings,
+            transactions,
+            balances,
+            positions,
+            rates,
         )
         used = {a.id: a for a in accounts.values()}
-        saved = self._ledger.save_batch(pending, stamped, balances, positions, list(used.values()))
+        saved = self._ledger.save_batch(
+            pending, stamped, balances, positions, list(used.values()), rates=rates
+        )
         batch = _with_saved_counts(pending, saved)
-        source_id = next((accounts[k].source_id for k in sorted(accounts)), sources[0])
-        year = _record_year([t.booking_date for t in transactions], balances, positions, batch)
+        year = _record_year(
+            [t.booking_date for t in transactions], balances, positions, rates, batch
+        )
         return self._archive(path, shown, batch, source_id, year)
 
     def _build_batch(
@@ -162,6 +182,7 @@ class ImportService:
         transactions: list[Transaction],
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
+        rates: list[FxRate],
     ) -> tuple[ImportBatch, list[Transaction]]:
         pending = ImportBatch(
             id=batch_id,
@@ -176,6 +197,8 @@ class ImportService:
             "transactions": len(stamped),
             "balances": len(balances),
             "positions": len(positions),
+            # Rates are upserted, so every collapsed row is written (inserted or updated).
+            "rates": len(rates),
         }
         return replace(pending, counts=counts, warnings=tuple(parse_warnings)), stamped
 
@@ -233,11 +256,47 @@ def _reject_duplicate_snapshots(
         seen_balances.add(bal_key)
 
 
+# A file without accounts (rates only) is archived under the declared source, else the only
+# candidate; see docs/SPEC.md "Import flow".
+def _archive_source(
+    accounts: dict[str, Account], declared: str | None, candidates: list[str]
+) -> str:
+    if accounts:
+        return accounts[min(accounts)].source_id
+    if declared in candidates:
+        return str(declared)
+    if len(candidates) == 1:
+        return candidates[0]
+    raise _ImportFailure("no account in the file and several sources list this blueprint")
+
+
+# Reasons name the pair and date, never the rate; see docs/SPEC.md "Identity rules".
+def _collapse_rates(rates: list[FxRate]) -> list[FxRate]:
+    kept: dict[tuple[date, str, str], FxRate] = {}
+    for r in rates:
+        key = (r.as_of, r.from_currency, r.to_currency)
+        earlier = kept.get(key)
+        if earlier is None:
+            kept[key] = r
+        elif earlier.rate != r.rate:
+            raise _ImportFailure(
+                f"conflicting rates for {r.from_currency}/{r.to_currency} as of "
+                f"{r.as_of.isoformat()}"
+            )
+    return list(kept.values())
+
+
 def _record_year(
     booking_dates: list[date],
     balances: list[BalanceSnapshot],
     positions: list[PositionSnapshot],
+    rates: list[FxRate],
     batch: ImportBatch,
 ) -> int:
-    dates = [*booking_dates, *(b.as_of for b in balances), *(p.as_of for p in positions)]
+    dates = [
+        *booking_dates,
+        *(b.as_of for b in balances),
+        *(p.as_of for p in positions),
+        *(r.as_of for r in rates),
+    ]
     return max(dates).year if dates else batch.imported_at.year
