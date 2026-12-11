@@ -5,6 +5,10 @@ base_currency = "CHF"
 # Folders with institution-specific blueprints, for example the repo's private/blueprints.
 blueprint_dirs = []
 
+# Where `famfin import` looks for downloads. Default: <home>/inbox. Relative paths resolve from
+# this config folder; `~` is expanded. Must exist and be outside any git working tree.
+# inbox = "~/Downloads/famfin"
+
 [household]
 # Short ids used as `owner` on accounts. "joint" is reserved for shared accounts.
 members = ["me"]

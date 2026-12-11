@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
-from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -11,11 +9,10 @@ from pathlib import Path
 import bp_samples
 import pytest
 from bp_samples import write
-from typer.testing import CliRunner
+from import_helpers import BANKS_TOML, HEADER, INVEST_TOML, fingerprints, repo, run
 
 from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
-from famfin.adapters.sqlite_repo import SqliteLedgerRepository
 from famfin.app.positions import PositionListing
 from famfin.app.registry import ParserRegistry
 from famfin.blueprints.canonical import to_json
@@ -23,91 +20,11 @@ from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
 from famfin.blueprints.model import Blueprint
 from famfin.blueprints.xml import XmlParser
-from famfin.cli.main import app
 from famfin.config.loader import FamfinConfig
 from famfin.domain.fingerprint import fingerprint, normalize_description
 from famfin.domain.masking import mask_file_name
 from famfin.domain.money import Money
 from famfin.ports import ParseResult
-
-# Fictional data only; see docs/SPEC.md S3 and S5.
-runner = CliRunner()
-
-FAMFIN_TOML = """\
-schema_version = 1
-base_currency = "CHF"
-blueprint_dirs = ["BDIR"]
-
-[household]
-members = ["ann"]
-"""
-
-BANKS_TOML = """\
-[example-bank]
-name = "Example Bank"
-country = "CH"
-blueprints = ["example-bank-csv"]
-
-[[example-bank.accounts]]
-alias = "Main"
-owner = "ann"
-currency = "CHF"
-match = "0123"
-"""
-
-INVEST_TOML = """\
-[example-broker]
-name = "Example Broker"
-country = "US"
-blueprints = ["example-broker-xml"]
-
-[[example-broker.accounts]]
-alias = "Broker A"
-owner = "ann"
-currency = "USD"
-match = "234"
-
-[[example-broker.accounts]]
-alias = "Broker B"
-owner = "ann"
-currency = "CHF"
-match = "654"
-"""
-
-HEADER = "Date;Text;Debit;Credit;Balance;Reference;Value date;Account\n"
-
-
-@pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "home"
-    bdir = tmp_path / "blueprints"
-    bdir.mkdir()
-    write(bdir, "example-bank-csv@1.toml", bp_samples.BANK_TOML)
-    write(bdir, "example-broker-xml@1.toml", bp_samples.BROKER_TOML)
-    for name in ("config", "inbox", "archive", "data"):
-        (root / name).mkdir(parents=True)
-    config = root / "config"
-    (config / "famfin.toml").write_text(
-        FAMFIN_TOML.replace("BDIR", bdir.as_posix()), encoding="utf-8"
-    )
-    (config / "banks.toml").write_text(BANKS_TOML, encoding="utf-8")
-    (config / "investments.toml").write_text(INVEST_TOML, encoding="utf-8")
-    monkeypatch.setenv("FAMFIN_HOME", str(root))
-    return root
-
-
-def run(*args: str) -> tuple[int, str]:
-    result = runner.invoke(app, list(args))
-    return result.exit_code, result.output
-
-
-def repo(home: Path) -> SqliteLedgerRepository:
-    return SqliteLedgerRepository(home / "data" / "famfin.db")
-
-
-def fingerprints(home: Path) -> set[str]:
-    with closing(sqlite3.connect(home / "data" / "famfin.db")) as conn:
-        return {r[0] for r in conn.execute("SELECT fingerprint FROM transactions")}
 
 
 def test_broker_import_then_show_positions(home: Path) -> None:

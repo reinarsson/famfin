@@ -175,7 +175,7 @@ def test_save_batch_rolls_back_on_failure(repo: SqliteLedgerRepository, db: Path
 
 
 def test_filestore_list_hash_archive(tmp_path: Path) -> None:
-    store = FilesystemStore(tmp_path)
+    store = FilesystemStore(tmp_path / "inbox", tmp_path / "archive")
     assert store.list_inbox() == []
     inbox = tmp_path / "inbox"
     inbox.mkdir()

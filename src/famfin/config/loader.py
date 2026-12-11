@@ -50,6 +50,8 @@ class _FamfinToml(BaseModel):
     schema_version: int
     base_currency: str = Field(pattern=_CURRENCY)
     blueprint_dirs: list[str] = Field(default_factory=list)
+    # Raw on purpose: a wrong shape must fail only inbox imports (docs/SPEC.md Configuration).
+    inbox: object = None
     household: _Household
 
 
@@ -132,6 +134,7 @@ class FamfinConfig:
             (config_dir / d).resolve() if not Path(d).is_absolute() else Path(d)
             for d in main.blueprint_dirs
         ]
+        self._configured_inbox = main.inbox
         self._sources: list[Source] = []
         self._accounts: dict[str, list[Account]] = {}
         self._match: dict[str, str] = {}
@@ -231,6 +234,10 @@ class FamfinConfig:
     @property
     def blueprint_dirs(self) -> list[Path]:
         return list(self._blueprint_dirs)
+
+    @property
+    def configured_inbox(self) -> object:
+        return self._configured_inbox
 
     @property
     def sources(self) -> list[Source]:

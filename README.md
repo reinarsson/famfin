@@ -58,7 +58,7 @@ home inside a git working tree, so your data cannot end up in a repository by ac
 ```
 <home>/
   config/    famfin.toml, banks.toml, cards.toml, investments.toml, other.toml
-  inbox/     drop downloaded exports here
+  inbox/     drop downloaded exports here (or set `inbox = "<path>"` in famfin.toml)
   archive/   imported files, moved to archive/<source>/<year of the latest date in the file>/
   data/      famfin.db (SQLite)
 ```
@@ -187,7 +187,8 @@ Blueprints for an institution's own format belong in a private folder outside th
 
 - famfin stores no credentials, makes no network calls, and runs no AI during import.
 - The home, with its config, inbox, archive and database, must not be inside a git working tree.
-  famfin refuses one that is.
+  famfin refuses one that is. It also refuses a configured inbox inside a git working tree, or
+  inside the famfin home other than `<home>/inbox`.
 - Account identifiers are matched by suffix and only ever shown masked. Error messages never
   contain account identifiers or amounts from an export.
 - XML is parsed with `defusedxml`, with DTDs forbidden.
