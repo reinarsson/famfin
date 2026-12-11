@@ -22,6 +22,7 @@ from famfin.cli.blueprint_cmds import (
     sample_for,
 )
 from famfin.cli.home_cmds import cli_errors, open_home
+from famfin.config.paths import guard_inbox
 from famfin.ports import Parser
 
 _PARSERS: list[Parser] = [DelimitedParser(), XmlParser()]
@@ -47,7 +48,7 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
         config = home.config()
         loader = load_blueprints(None)
         service = ImportService(
-            FilesystemStore(home.root),
+            FilesystemStore(config.inbox, home.layout["archive"]),
             loader,
             _PARSERS,
             home.repo(),
@@ -58,6 +59,7 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
                 raise FileNotFoundError("the file to import does not exist")
             outcomes = [service.import_file(file, blueprint)]
         else:
+            guard_inbox(config.inbox, home.root, config.configured_inbox)
             outcomes = service.import_inbox(blueprint)
     if not outcomes:
         typer.echo("Nothing to import: the inbox is empty.")

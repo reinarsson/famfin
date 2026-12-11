@@ -8,9 +8,9 @@ _CHUNK = 1024 * 1024
 
 
 class FilesystemStore:
-    def __init__(self, home: Path) -> None:
-        self._inbox = home / "inbox"
-        self._archive = home / "archive"
+    def __init__(self, inbox: Path, archive: Path) -> None:
+        self._inbox = inbox
+        self._archive = archive
 
     def list_inbox(self) -> list[Path]:
         if not self._inbox.is_dir():
