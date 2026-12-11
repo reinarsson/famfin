@@ -56,7 +56,8 @@ Canonical fields per record type (see `docs/SPEC.md`, canonical model):
 - balances: `as_of`, `balance`, `currency`
 - positions: `as_of`, `symbol`, `isin`, `asset_class`, `currency`, `quantity`, `price`,
   `market_value`, `cost_basis`
-- rates: `as_of`, `from_currency`, `to_currency`, `rate`
+- rates: `as_of`, `from_currency`, `to_currency`, `rate` (1 unit of `from_currency` = `rate`
+  units of `to_currency`; a source quoted the other way must swap the from/to mappings)
 
 Required canonical fields per record type (a mapping may use `optional = true`, but the field
 must be mapped, in `fields` or, for XML, `container_fields`):
@@ -78,8 +79,9 @@ An unknown or empty `asset_class` becomes `OTHER` and adds a warning (no value i
 ### XML containers and paths
 
 Each XML section names a `container` and `records`. With an attribute account, every section's
-`container` must equal `[account] container`, except `[rates]`. Paths (`required_paths`, `container`, `records`,
-`path`) use a simple subset: tag names separated by `/`, no predicates, wildcards or prefixes;
+`container` must equal `[account] container`, except `[rates]`. Paths (`required_paths`,
+`container`, `records`, `path`) use a simple subset: tag names separated by `/`, no predicates,
+wildcards or prefixes;
 containers and `required_paths` are relative to the root element, `records` and `path` to their
 container or record. DTDs are forbidden.
 
@@ -103,10 +105,10 @@ ambiguous and no blueprint is used; the reason names the ids but never the file 
 `blueprints test` prints, and `expected.json` stores, one JSON document: `accounts`
 (`{key, identifier}` with the identifier masked as `****` plus its last 3 characters, or
 `{key, alias}`), `transactions`, `balances`, `positions` (fields as listed above, plus
-`account` = the per-file key such as `acct-1`), `rates` and `warnings`. `rates` rows have
-`as_of`, `from_currency`, `to_currency` and `rate` (no `account`) and the list is emitted only
-when non-empty, so outputs and approved `expected.json` of blueprints without rates are unchanged. Numbers are strings, dates
-ISO 8601, rows sorted, missing optional values `null`. Raw identifiers never appear.
+`account` = the per-file key such as `acct-1`), `rates` (only when non-empty) and `warnings`.
+`rates` rows have `as_of`, `from_currency`, `to_currency` and `rate` (no `account`), so outputs
+and approved `expected.json` of blueprints without rates are unchanged. Numbers are strings,
+dates ISO 8601, rows sorted, missing optional values `null`. Raw identifiers never appear.
 
 ## Example: delimited export (fictional bank)
 
@@ -223,7 +225,17 @@ required_fields = ["symbol", "quantity", "market_value"]
 
 Added to the XML example above: `produces` gains `"rates"`, and the exchange-rate table of each
 statement becomes rates. The container is the statement, as for the other sections, but could be
-any repeating element.
+any repeating element. The sample XML:
+
+```xml
+<Statement accountId="X1234567" toDate="20250131">
+  <Rates>
+    <Rate date="20250131" fromCurrency="EUR" toCurrency="CHF" rate="0.9412"/>
+  </Rates>
+</Statement>
+```
+
+The blueprint, with 1 EUR = 0.9412 CHF:
 
 ```toml
 [rates]

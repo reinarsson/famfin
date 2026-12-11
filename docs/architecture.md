@@ -459,6 +459,34 @@ classDiagram
         +holdings(as_of) Holdings
         +cash(as_of) CashView
     }
+    class NetWorth {
+        <<value object>>
+        +total: Money
+        +by_owner: dict
+        +by_type: dict
+        +by_currency: dict
+        +excluded_accounts: list~str~
+        +incomplete: bool
+        +warnings: list~str~
+    }
+    class NetWorthPoint {
+        <<value object>>
+        +as_of: date
+        +value: Money
+    }
+    class Holdings {
+        <<value object>>
+        +rows: list
+        +allocation: dict
+        +incomplete: bool
+        +warnings: list~str~
+    }
+    class CashView {
+        <<value object>>
+        +rows: list
+        +incomplete: bool
+        +warnings: list~str~
+    }
     class WebApp {
         <<planned v0.3>>
         FastAPI on 127.0.0.1
@@ -487,6 +515,10 @@ classDiagram
     FxRates <|.. LedgerFxRates
     LedgerFxRates --> LedgerRepository
     WebApp --> ReportService
+    ReportService ..> NetWorth : returns
+    ReportService ..> NetWorthPoint : returns
+    ReportService ..> Holdings : returns
+    ReportService ..> CashView : returns
 ```
 
 - **Parsers** are the only parsing code per file kind; everything source-specific is in a

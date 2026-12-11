@@ -48,7 +48,8 @@ truth; when they disagree, this file wins and the others are updated.
 - S5 No real identifiers in docs, logs or error messages. Account identifiers are matched by
   suffix and shown masked (for example `****567`).
 - S6 XML is parsed with `defusedxml`.
-- S7 The web UI binds to 127.0.0.1 only.
+- S7 The web UI binds to 127.0.0.1 only and accepts only Host headers `127.0.0.1:<port>` and
+  `localhost:<port>` (DNS-rebinding protection, for example Starlette `TrustedHostMiddleware`).
 - S8 AI tooling sees code, blueprints and sanitized samples only, never the famfin home.
 
 ## Layout
@@ -76,7 +77,8 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
   `alias`, `owner` (must be in `household.members`), `currency` and `match` (the identifier suffix
   that links rows in an export to this account). An account may set `kind` (free text; defaults
   by category). The account id is `<source id>-<alias slug>` and must be unique across all sources.
-- `famfin.toml` also holds `schema_version` (currently 1). In `other.toml` a source may set
+- `famfin.toml` also holds `schema_version`, the config version (currently 1; not the database
+  `user_version`). In `other.toml` a source may set
   `category` to `receipts`, `reference_data` (default) or `payment_account`; the other files take
   their category from the file name (banks, cards, investments = broker).
 - `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
@@ -96,7 +98,8 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - Instrument(symbol, isin | None, asset_class, currency)
 - ImportBatch(id, file_sha256, file_name, blueprint_id, blueprint_version, imported_at, counts, warnings);
   counts cover transactions, balances, positions and rates
-- FxRate(as_of, from_currency, to_currency, rate: Decimal, batch_id)
+- FxRate(as_of, from_currency, to_currency, rate: Decimal, batch_id): 1 unit of from_currency =
+  rate units of to_currency
 - Category(id, name, parent_id), Transfer(id, outgoing, incoming), Receipt(id, file, date, total, transaction_id) (v0.4+)
 
 Identity rules:
@@ -116,14 +119,21 @@ Identity rules:
 - FX rates are unique per (as_of, from_currency, to_currency) and are not tied to an account. A
   newer import replaces the stored rate (upsert). Within one file identical duplicates collapse
   (multi-statement files repeat the table); two different rates for the same key fail the file,
-  the reason naming the pair and date, never the rate.
+  the reason naming the pair and date, never the rate. `rate` must be greater than 0 and
+  currencies are 3 letters, uppercased.
+- In v0.3 only blueprint exports supply rates. v0.4 (dedicated FX sources) adds a source
+  priority so the stored result does not depend on import order.
 
 ### Currency conversion
-A blueprint may produce a `rates` record type (as_of, from_currency, to_currency, rate). Reports
-convert at report time with the `FxRates` port, as of the date being shown:
+A blueprint may produce a `rates` record type (as_of, from_currency, to_currency, rate), where
+1 unit of from_currency = rate units of to_currency. Reports convert at report time with the
+`FxRates` port, as of the date being shown:
 - Same currency: exactly 1.
-- Otherwise the latest direct rate on or before the date, else the inverse of the latest reverse
-  rate on or before the date. No cross rates in v0.3.
+- Otherwise whichever is newer of the latest direct rate and the inverse of the latest reverse
+  rate, both on or before the date; the direct rate wins a tie. No cross rates in v0.3.
+- If the rate used is more than 7 days older than the valuation date (the stale-account
+  threshold), the converted value is still shown and a warning names the pair and the rate's
+  date.
 - A missing rate leaves the converted value empty, adds a warning naming the currency pair and
   date, and marks the total as incomplete. It is never dropped silently and never treated as 1.
 
@@ -159,20 +169,22 @@ Rules:
 - Storage: class-table inheritance. `transactions` holds the base columns plus a `type`
   discriminator; `cash_transactions` and `trades` hold the type-specific columns, one row per
   transaction id. Cash-flow queries read `transactions` only.
-- Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); schema
-  version 3.
+- Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); database
+  schema version 3, upgraded from version 1 or 2.
 
 ## Storage
 - SQLite through SQLAlchemy Core (no ORM). All tables are `Table` objects on one `MetaData` in
   `adapters/sqlite_schema.py`; queries are composed with `select().where()`, never built as strings.
 - Money amounts and quantities use the `DecimalText` type: TEXT in SQLite, `Decimal` in Python,
   exact round trip, float rejected. Never `Numeric` or `Float`.
-- `PRAGMA user_version` holds the schema version (2) and `PRAGMA foreign_keys=ON` is set on every
+- `PRAGMA user_version` holds the database schema version (2) and `PRAGMA foreign_keys=ON` is set
+  on every
   connection. A database with a newer version is refused.
 - SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
   versions are refused with a clear error.
 - `fx_rates` table (v0.3) keyed by (as_of, from_currency, to_currency). A version-1 database is
-  migrated on open by creating the missing table (additive, no data change).
+  upgraded to 2 on open in one transaction (create `fx_rates`, then set `user_version = 2`).
+  Version 1 is the only version upgraded; a newer version is refused.
 - `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
   are updated to what was actually inserted, and each (account, as_of) snapshot present is
   deleted and re-inserted. Database errors surface as `LedgerError`.
@@ -265,7 +277,11 @@ Local web pages, read-only on the ledger.
   balance snapshots, including cash held at a broker); by currency. Line chart in the base
   currency with a date axis, hover value, change over the selected range; ranges 1M, 3M, YTD,
   All. One point per date on which any snapshot exists; each point sums the latest snapshot per
-  account on or before that date.
+  account on or before that date. "Latest snapshot" is taken per (account, record type): the
+  latest positions snapshot and the latest balance snapshot of each account, each on or before
+  the date. Stale accounts keep contributing their latest values and are flagged. Configured
+  accounts with no snapshot at all are listed as "not included in net worth" (for example
+  card accounts that only import transactions).
 - Investments: holdings per account with symbol, quantity, price, value in base currency, cost,
   unrealized gain (amount and %; empty when the source gives no cost basis) and share of
   portfolio. Allocation by asset class and by currency.
@@ -273,13 +289,16 @@ Local web pages, read-only on the ledger.
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the
   warnings are listed on the page.
+- Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (date,
+  value), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
 
 ## CLI (v0.1)
 - famfin init
 - famfin import [<file>] [--blueprint <id>@<n>]
 - famfin batches list
 - famfin show positions [--date YYYY-MM-DD] [--account <alias>]
-- famfin serve [--port N] (v0.3): web UI, always bound to 127.0.0.1 (S7)
+- famfin serve [--port N] (v0.3): web UI, default port 8000, always bound to 127.0.0.1 with the
+  Host check of S7
 - famfin blueprints list | validate | test <id|id@n> [--file <path>] [--fixtures <dir>]
   | approve <id> | schema [--output <path>]
   - `list`, `validate` and `test` take a repeatable `--dir <path>` for extra blueprint directories.
@@ -298,8 +317,9 @@ Local web pages, read-only on the ledger.
 - v0.2 bank and card sources from CSV exports: transactions, balances, deduplication; sanitizer tool
 - v0.3 local web UI (net worth, investments, cash) plus FX rates from `rates` sections in blueprint
   exports
-- v0.4 transfer matching, rule-based categories, FX rates from downloaded rate files (dedicated FX
-  sources), multi-currency reports; transaction types Trade and CashTransaction (see "Planned model changes") with the
+- v0.4 transfer matching, rule-based categories, the transactions view, FX rates from downloaded
+  rate files (dedicated FX sources, with a source priority), multi-currency reports; transaction
+  types Trade and CashTransaction (see "Planned model changes") with the
   broker's trade and cash-activity sections (dividends, withholding tax, deposits, fees) in a new
   blueprint version; investment views: trade history, realized gains, dividends, fees, performance
   net of deposits
