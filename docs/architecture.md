@@ -4,12 +4,14 @@ Local-first household finance dashboard. The owner downloads export files; famfi
 with versioned blueprints into one standard model and shows them on a local web page. Code is
 public; financial data never leaves the owner's machine, and famfin holds no credentials.
 `docs/SPEC.md` is the source of truth for behaviour; this document gives the overview with generic
-source types. The diagram naming the real institutions is in `private/docs/architecture.md`.
+source types and the class names used in the code. The diagram naming the real institutions is in
+`private/docs/architecture.md`.
 
 Diagrams are [Mermaid](https://mermaid.js.org) and render on GitHub; in VS Code install the
 "Markdown Preview Mermaid Support" extension.
 
-**Legend:** solid boxes are in v0.1. Dashed boxes are planned; the version is in the label.
+**Legend:** solid boxes exist in the code (v0.1). Dashed boxes, and classes marked `planned`, are
+on the roadmap; the version is in the label.
 
 ## 1. System context
 
@@ -60,36 +62,38 @@ flowchart TB
     end
 
     subgraph app["Application"]
-        importsvc["ImportService<br/>inbox → detect → parse → save → process → archive"]
-        registry["ParserRegistry<br/>picks a parser per file"]
-        processors["Processors<br/>dedupe · transfers v0.4 · categories v0.4 · receipts v0.5"]
-        reports["ReportService<br/>positions · net worth · spending"]
+        importsvc["ImportService<br/>hash → detect → parse → validate<br/>→ fingerprint → save → archive<br/>uses ParserRegistry and Deduplicator"]
+        registry["ParserRegistry<br/>parser per blueprint kind"]
+        dedup["Deduplicator<br/>fingerprints for transactions"]
+        processors["Processors · v0.4+<br/>transfers · categories · receipts"]
+        approval["ApprovalService<br/>blueprints approve"]
+        reports["ReportService<br/>positions · later net worth, spending"]
     end
 
-    subgraph core["Domain: no I/O, no frameworks"]
-        domain["Canonical model<br/>Money · Source · Account · Transaction<br/>BalanceSnapshot · PositionSnapshot · ImportBatch · Blueprint"]
+    subgraph core["Domain and ports: no I/O, no frameworks"]
+        domain["Canonical model<br/>Money · Source · Account · Transaction · Instrument<br/>BalanceSnapshot · PositionSnapshot · ImportBatch"]
         ports{{"Ports (typing.Protocol)<br/>FileStore · BlueprintStore · Parser<br/>LedgerRepository · AccountResolver · FxRates"}}
     end
 
     subgraph driven["Driven adapters"]
-        fs["Filesystem store<br/>inbox · archive"]
-        bpstore["TOML blueprint store<br/>built-in + private/blueprints"]
-        interp["Blueprint interpreters<br/>delimited · xml"]
+        fs["FilesystemStore<br/>inbox · archive · sha256"]
+        bpstore["BlueprintLoader<br/>TOML: built-in + blueprint_dirs"]
+        interp["DelimitedParser · XmlParser<br/>blueprint interpreters"]
         camt["camt.053 parser<br/>v0.2"]
-        sqlite["SQLite repository"]
-        cfg["Config loader<br/>famfin.toml + category files"]
+        sqlite["SqliteLedgerRepository<br/>SQLAlchemy Core on SQLite"]
+        resolver["ConfigAccountResolver<br/>identifier suffixes from config"]
+        fx["FX rates adapter<br/>v0.4"]
     end
 
     cli --> importsvc
+    cli --> approval
     cli --> reports
     web -.-> reports
-    importsvc --> registry
-    importsvc --> processors
     app -->|"uses model and ports"| core
     driven -->|implements| ports
 
     classDef planned stroke-dasharray: 5 5
-    class web,camt planned
+    class web,camt,processors,fx planned
 ```
 
 ## 3. Import flow: `famfin import`
@@ -100,31 +104,35 @@ sequenceDiagram
     participant CLI as famfin CLI
     participant Svc as ImportService
     participant FS as FileStore
-    participant Reg as ParserRegistry
+    participant BP as BlueprintStore
     participant P as Parser
+    participant AR as AccountResolver
+    participant Dd as Deduplicator
     participant Repo as LedgerRepository
-    participant Proc as Processors
 
     Owner->>FS: save downloaded export in inbox/
     Owner->>CLI: famfin import
     CLI->>Svc: import_inbox()
     Svc->>FS: list_inbox()
     loop each file
-        Svc->>Repo: already imported? (sha256, blueprint, version)
-        Svc->>Reg: detect(file)
+        Svc->>FS: sha256(file)
+        Svc->>BP: detect_with_reason(file), or the forced id@version
         alt a blueprint matches
-            Reg-->>Svc: parser for id@version
-            Svc->>P: parse(file, account resolver)
-            P-->>Svc: ParseResult (records, warnings)
-            Svc->>Repo: save batch and records in one transaction
-            Svc->>Proc: process(batch)
-            Svc->>FS: archive(file)
-        else no match or validation failed
-            Reg-->>Svc: reason
-            Note over Svc,FS: file stays in inbox
+            Svc->>Repo: batch_exists(sha256, id, version)?
+            Note over Svc,Repo: already imported: skipped, file stays
+            Svc->>P: parse(file, blueprint) via ParserRegistry
+            P-->>Svc: ParseResult (records, account identifiers, warnings)
+            Svc->>AR: resolve each account identifier
+            Svc->>Dd: deduplicate(transactions, batch): assign fingerprints
+            Svc->>Repo: save_batch(batch, transactions, balances, positions)
+            Note over Repo: one database transaction. Transactions inserted,<br/>known fingerprints skipped. Positions and balances<br/>replace the account's day
+            Repo-->>Svc: SaveResult (inserted, skipped)
+            Svc->>FS: archive(file, source, year)
+        else no match, validation failed or account not resolved
+            Note over Svc,FS: file stays in inbox with a reason (no values shown)
         end
     end
-    CLI-->>Owner: summary: counts, warnings, unmatched files
+    CLI-->>Owner: one line per file: imported, skipped or failed, with counts
 ```
 
 ## 4. Blueprint lifecycle: AI at development time only
@@ -149,10 +157,13 @@ flowchart TB
 flowchart LR
     files["Export files<br/>inbox/"] --> detect["Detect blueprint<br/>newest version first"]
     detect --> parse["Parse<br/>interpreter + blueprint"]
-    parse --> validate["Validate<br/>required fields · balance continuity"]
-    validate --> store[("Ledger<br/>SQLite")]
-    store --> dedupe["Deduplicate<br/>fingerprint + occurrence"]
-    dedupe --> transfers["Match transfers<br/>v0.4"]
+    parse --> validate["Validate<br/>required fields · min rows"]
+    validate --> resolve["Resolve accounts<br/>suffix match"]
+    resolve --> tx["Transactions<br/>fingerprint + occurrence<br/>insert, skip known"]
+    resolve --> snap["Positions and balances<br/>replace the account's day"]
+    tx --> store[("Ledger<br/>SQLite")]
+    snap --> store
+    store --> transfers["Match transfers<br/>v0.4"]
     transfers --> categorize["Categorize by rules<br/>v0.4"]
     categorize --> receipts["Match receipts<br/>v0.5"]
     store --> report["ReportService<br/>FX at report time"]
@@ -161,6 +172,10 @@ flowchart LR
     classDef planned stroke-dasharray: 5 5
     class transfers,categorize,receipts,ui planned
 ```
+
+Deduplication applies to transactions only. Snapshots have a natural identity (account, date,
+instrument or currency); re-importing a day replaces it, so a position sold since the last import
+disappears instead of lingering.
 
 ## 6. Trust boundaries
 
@@ -192,13 +207,13 @@ flowchart TB
 famfin itself calls no AI and no institution. Enforcement, not just policy:
 - the app refuses a famfin home inside a git working tree;
 - `private/` is gitignored, has no remote, and a pre-commit check rejects any path under it;
-- agent deny rules block the famfin home; agents push only through `scripts/agent_pr.sh`, gated by
-  the pre-PR hook;
+- agent deny rules block the famfin home, and a hook blocks famfin commands without a temporary
+  `FAMFIN_HOME`; agents push only through `scripts/agent_pr.sh`, gated by the pre-PR hook;
 - gitleaks and GitHub push protection guard against accidental secrets.
 
 ## 7. Class model
 
-### 7a. Domain model
+### 7a. Domain model (`famfin.domain`)
 
 ```mermaid
 classDiagram
@@ -208,7 +223,7 @@ classDiagram
         +name: str
         +category: SourceCategory
         +country: str
-        +blueprints: list~str~
+        +blueprints: tuple~str~
     }
     class SourceCategory {
         <<enumeration>>
@@ -221,52 +236,70 @@ classDiagram
     }
     class Account {
         +id: str
+        +source_id: str
         +alias: str
         +owner: str
         +currency: str
-        +match: str
-    }
-    class Blueprint {
-        +id: str
-        +version: int
-        +kind: BlueprintKind
-        +source_id: Optional~str~
-        +produces: list~str~
-        +status: str
+        +kind: str
     }
     class ImportBatch {
         +id: str
         +file_sha256: str
+        +file_name: str
+        +blueprint_id: str
+        +blueprint_version: int
         +imported_at: datetime
         +counts: dict
         +warnings: list~str~
     }
     class Transaction {
         +id: str
+        +account_id: str
         +booking_date: date
-        +value_date: Optional~date~
+        +value_date: date
         +amount: Money
         +original_amount: Optional~Money~
         +description: str
-        +counterparty: str
+        +counterparty: Optional~str~
+        +reference: Optional~str~
         +fingerprint: str
+        +category_id: Optional~str~
+        +transfer_id: Optional~str~
+        +batch_id: str
     }
     class BalanceSnapshot {
+        +account_id: str
         +as_of: date
         +balance: Money
+        +batch_id: str
     }
     class PositionSnapshot {
+        +account_id: str
         +as_of: date
+        +instrument: Instrument
         +quantity: Decimal
         +price: Money
         +market_value: Money
         +cost_basis: Optional~Money~
+        +batch_id: str
     }
     class Instrument {
         +symbol: str
         +isin: Optional~str~
-        +asset_class: str
+        +asset_class: AssetClass
         +currency: str
+    }
+    class AssetClass {
+        <<enumeration>>
+        STK
+        BOND
+        OPT
+        FUT
+        FX
+        FUND
+        CRYPTO
+        CASH
+        OTHER
     }
     class Money {
         <<value object>>
@@ -274,16 +307,19 @@ classDiagram
         +currency: str
     }
     class Category {
+        <<planned v0.4>>
         +id: str
         +name: str
         +parent_id: Optional~str~
     }
     class Transfer {
+        <<planned v0.4>>
         +id: str
         +outgoing: Transaction
         +incoming: Transaction
     }
     class Receipt {
+        <<planned v0.5>>
         +id: str
         +file: str
         +date: date
@@ -295,112 +331,198 @@ classDiagram
     Account "1" --> "*" BalanceSnapshot
     Account "1" --> "*" PositionSnapshot
     PositionSnapshot "*" --> "1" Instrument
-    ImportBatch "*" --> "1" Blueprint : read with
+    Instrument --> AssetClass
     ImportBatch "1" --> "*" Transaction : created
+    ImportBatch "1" --> "*" BalanceSnapshot : created
+    ImportBatch "1" --> "*" PositionSnapshot : created
     Transaction "*" --> "0..1" Category
     Transfer "1" --> "2" Transaction
     Receipt "*" --> "0..1" Transaction
     Transaction ..> Money
 ```
 
-### 7b. Import pipeline
+- `Account.match` (the identifier suffix) lives in the configuration, not in the domain;
+  `ConfigAccountResolver` uses it to link rows in an export to an account.
+- An `ImportBatch` records the blueprint it was read with as `blueprint_id` and
+  `blueprint_version`; the `Blueprint` model itself is in `famfin.blueprints` (pydantic).
+
+### 7b. Import pipeline (`famfin.app`, `famfin.ports`, `famfin.adapters`)
 
 ```mermaid
 classDiagram
     direction TB
     class ImportService {
-        +import_inbox() list~ImportBatch~
-        +import_file(path, blueprint) ImportBatch
+        +import_inbox(force_blueprint) list~ImportOutcome~
+        +import_file(path, force_blueprint) ImportOutcome
+    }
+    class ImportOutcome {
+        +file_name: str
+        +status: imported, skipped or failed
+        +batch: Optional~ImportBatch~
+        +reason: str
     }
     class FileStore {
         <<port>>
         +list_inbox() list~Path~
-        +archive(path, batch) Path
+        +archive(path, source_id, year) Path
+        +sha256(path) str
     }
+    class FilesystemStore
     class BlueprintStore {
         <<port>>
-        +load_all() list~Blueprint~
+        +list_blueprints() list
+        +load(id, version) Blueprint
+        +newest(id) Blueprint
+        +detect_with_reason(path) Blueprint, reason
     }
+    class BlueprintLoader
     class ParserRegistry {
-        +detect(path) Parser
-        +get(blueprint_id, version) Parser
+        +get(blueprint) Parser
     }
     class Parser {
-        <<interface>>
-        +id: str
-        +version: int
-        +matches(path) bool
-        +parse(path, accounts: AccountResolver) ParseResult
+        <<port>>
+        +can_parse(blueprint) bool
+        +parse(path, blueprint) ParseResult
     }
-    class DelimitedInterpreter {
-        +blueprint: Blueprint
+    class DelimitedParser
+    class XmlParser
+    class Camt053Parser {
+        <<planned v0.2>>
     }
-    class XmlInterpreter {
-        +blueprint: Blueprint
-    }
-    class Camt053Parser
     class ParseResult {
         +transactions: list~Transaction~
         +balances: list~BalanceSnapshot~
         +positions: list~PositionSnapshot~
+        +account_identifiers: dict
+        +account_aliases: dict
         +warnings: list~str~
     }
     class AccountResolver {
         <<port>>
-        +resolve(source_id, identifier) Account
+        +candidate_sources(blueprint_id, declared_source) list~str~
+        +resolve(source_ids, raw_identifier) Optional~Account~
+        +resolve_alias(source_ids, alias) Optional~Account~
     }
-    class Processor {
-        <<interface>>
-        +process(batch, repository)
+    class ConfigAccountResolver
+    class Deduplicator {
+        +deduplicate(transactions, batch) list~Transaction~
     }
-    class Deduplicator
-    class TransferMatcher
-    class RuleCategorizer
-    class ReceiptMatcher
     class LedgerRepository {
         <<port>>
-        +save(batch, result)
-        +transactions(query) list~Transaction~
-        +snapshots(query) list
+        +save_batch(batch, transactions, balances, positions) SaveResult
+        +batch_exists(sha256, id, version) bool
+        +list_batches() list~ImportBatch~
+        +get_positions(as_of, account_id) list~PositionSnapshot~
+        +accounts() list~Account~
     }
-    class BlueprintTester {
-        +test(blueprint, sample) ParseResult
-        +approve(blueprint, sample) Path
+    class SqliteLedgerRepository {
+        SQLAlchemy Core, DecimalText columns
+    }
+    class SaveResult {
+        +transactions_inserted: int
+        +transactions_skipped: int
+    }
+    class ApprovalService {
+        +approve(blueprint, toml_path, sample) Path
     }
     class FxRates {
         <<port>>
-        +rate(on: date, source: str, target: str) Decimal
+        +rate(from_currency, to_currency, as_of) Optional~Decimal~
     }
     class ReportService {
-        +positions(on: date)
-        +net_worth(period, currency)
-        +spending_by_category(period)
+        +positions(as_of, account_alias) list~PositionSnapshot~
+        +account_aliases() dict
     }
     class WebApp {
+        <<planned v0.3>>
         FastAPI on 127.0.0.1
     }
     ImportService --> FileStore
+    ImportService --> BlueprintStore
     ImportService --> ParserRegistry
+    ImportService --> AccountResolver
+    ImportService --> Deduplicator
     ImportService --> LedgerRepository
-    ImportService --> "*" Processor : runs in order
-    ParserRegistry --> BlueprintStore
+    ImportService ..> ImportOutcome : returns
     ParserRegistry o-- "*" Parser
-    Parser <|.. DelimitedInterpreter
-    Parser <|.. XmlInterpreter
-    Parser <|.. Camt053Parser
     Parser ..> ParseResult : returns
-    Parser ..> AccountResolver
-    Processor <|.. Deduplicator
-    Processor <|.. TransferMatcher
-    Processor <|.. RuleCategorizer
-    Processor <|.. ReceiptMatcher
-    BlueprintTester --> ParserRegistry
-    WebApp --> ReportService
+    FileStore <|.. FilesystemStore
+    BlueprintStore <|.. BlueprintLoader
+    Parser <|.. DelimitedParser
+    Parser <|.. XmlParser
+    Parser <|.. Camt053Parser
+    AccountResolver <|.. ConfigAccountResolver
+    LedgerRepository <|.. SqliteLedgerRepository
+    LedgerRepository ..> SaveResult : returns
+    ApprovalService ..> Parser : parses the sample
     ReportService --> LedgerRepository
-    ReportService --> FxRates
+    ReportService ..> FxRates : v0.4
+    WebApp --> ReportService
 ```
 
-- **Interpreters** are the only parsing code per file kind; everything source-specific is in a
-  blueprint. `Camt053Parser` is code because camt.053 is an ISO standard shared by many banks.
-- **Processors** run after every import, in order, each idempotent.
-- **BlueprintTester** backs `famfin blueprints test` and `approve`.
+- **Parsers** are the only parsing code per file kind; everything source-specific is in a
+  blueprint. `Camt053Parser` will be code because camt.053 is an ISO standard shared by many banks.
+- **Deduplicator** is the only processor in v0.1; it runs before saving and only assigns
+  fingerprints. The database skips known fingerprints. Transfer matching, categories and receipts
+  (v0.4+) will run after saving, behind a common processor interface.
+- **ApprovalService** backs `famfin blueprints approve`; `famfin blueprints test` parses a file
+  with the chosen blueprint and prints the canonical rows.
+
+### 7c. Planned: transaction types (v0.4)
+
+```mermaid
+classDiagram
+    direction TB
+    class Transaction {
+        <<abstract>>
+        +id: str
+        +account_id: str
+        +booking_date: date
+        +amount: Money
+        +description: str
+        +external_id: Optional~str~
+        +fingerprint: str
+        +batch_id: str
+    }
+    class CashTransaction {
+        +kind: CashKind
+        +value_date: date
+        +original_amount: Optional~Money~
+        +counterparty: Optional~str~
+        +reference: Optional~str~
+        +instrument: Optional~Instrument~
+        +category_id: Optional~str~
+        +transfer_id: Optional~str~
+    }
+    class Trade {
+        +instrument: Instrument
+        +side: BUY or SELL
+        +quantity: Decimal
+        +price: Money
+        +commission: Money
+        +settle_date: date
+        +realized_pnl: Optional~Money~
+    }
+    class CashKind {
+        <<enumeration>>
+        PAYMENT
+        CARD
+        TRANSFER
+        DEPOSIT
+        WITHDRAWAL
+        DIVIDEND
+        WITHHOLDING_TAX
+        INTEREST
+        FEE
+        OTHER
+    }
+    Transaction <|-- CashTransaction
+    Transaction <|-- Trade
+    CashTransaction --> CashKind
+    CashTransaction "*" --> "0..1" Instrument : dividends
+    Trade "*" --> "1" Instrument
+```
+
+`amount` on the base is always the net cash effect on the account: cash-flow and balance views
+work on `Transaction` alone. A trade's cash is not stored a second time as a cash transaction.
+Storage uses one base table plus one table per type (see `docs/SPEC.md`, "Planned model changes").
