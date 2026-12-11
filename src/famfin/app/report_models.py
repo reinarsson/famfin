@@ -41,6 +41,8 @@ class HoldingRow:
     gain: Money | None
     gain_pct: Decimal | None
     share: Decimal | None
+    # Set only in a member view, for a joint account: the fraction of the account counted.
+    account_share: Decimal | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -63,6 +65,7 @@ class CashRow:
     balance: Converted
     as_of: date
     last_import: datetime | None
+    account_share: Decimal | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

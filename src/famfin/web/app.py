@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
 
+from famfin.domain.model import JOINT_OWNER
 from famfin.ports import Clock
 from famfin.web import formatting
 from famfin.web.deps import ReportsPort
@@ -23,6 +24,7 @@ WEB_DIR = Path(__file__).parent
 def build_templates() -> Jinja2Templates:
     environment = Environment(loader=FileSystemLoader(WEB_DIR / "templates"), autoescape=True)
     templates = Jinja2Templates(env=environment)
+    environment.globals["JOINT_OWNER"] = JOINT_OWNER
     filters = environment.filters
     filters["money"] = formatting.money_filter
     filters["quantity"] = formatting.quantity_filter
@@ -39,6 +41,7 @@ def create_app(
     clock: Clock,
     base_currency: str,
     *,
+    members: tuple[str, ...] = (),
     port: int = DEFAULT_PORT,
     on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
@@ -54,6 +57,7 @@ def create_app(
     app.state.reports = reports
     app.state.clock = clock
     app.state.base_currency = base_currency
+    app.state.members = members
     app.state.templates = build_templates()
     app.add_middleware(LocalOnlyMiddleware, port=port)
     register_error_handlers(app)

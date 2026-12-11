@@ -307,16 +307,18 @@ class _BrokenReports:
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    def net_worth(self, as_of: date | None = None) -> Any:
+    def net_worth(self, as_of: date | None = None, member: str | None = None) -> Any:
         raise self._error
 
-    def net_worth_series(self, start: date | None = None, end: date | None = None) -> Any:
+    def net_worth_series(
+        self, start: date | None = None, end: date | None = None, member: str | None = None
+    ) -> Any:
         raise self._error
 
-    def holdings(self, as_of: date | None = None) -> Any:
+    def holdings(self, as_of: date | None = None, member: str | None = None) -> Any:
         raise self._error
 
-    def cash(self, as_of: date | None = None) -> Any:
+    def cash(self, as_of: date | None = None, member: str | None = None) -> Any:
         raise self._error
 
 

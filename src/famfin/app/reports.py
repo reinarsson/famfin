@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -17,18 +17,23 @@ from famfin.app.report_models import (
     NetWorthPoint,
 )
 from famfin.domain.model import (
+    JOINT_OWNER,
     Account,
     AssetClass,
     BalanceSnapshot,
     PositionSnapshot,
     SnapshotCoverage,
     SnapshotKind,
+    joint_share,
 )
 from famfin.domain.money import Money
 from famfin.ports import Clock, FxRates, LedgerRepository
 
 # Owner label for amounts whose account is not known to the ledger or the configuration.
 UNKNOWN_OWNER = "unknown"
+
+
+_FULL = Decimal(1)
 
 
 @dataclass
@@ -90,6 +95,74 @@ class ReportService:
         known.update({a.id: a for a in self._configured or []})
         return known
 
+    # Fraction of an account counted in a view; None when the account is not in it. The household
+    # view (member None) counts every account once at 100%, known or not. See docs/SPEC.md "Views".
+    @staticmethod
+    def _weight(account: Account | None, member: str | None) -> Decimal | None:
+        if member is None:
+            return _FULL
+        if account is None:
+            return None
+        if account.owner == member:
+            return _FULL
+        if account.owner == JOINT_OWNER:
+            return joint_share(account.share)
+        return None
+
+    def _scoped_positions(
+        self, day: date, accounts: dict[str, Account], member: str | None
+    ) -> list[tuple[PositionSnapshot, Decimal]]:
+        scoped = []
+        for position in self._ledger.get_positions(as_of=day):
+            weight = self._weight(accounts.get(position.account_id), member)
+            if weight is not None:
+                scoped.append((self._scale_position(position, weight), weight))
+        return scoped
+
+    def _scoped_balances(
+        self, day: date, accounts: dict[str, Account], member: str | None
+    ) -> list[tuple[BalanceSnapshot, Decimal]]:
+        scoped = []
+        for balance in self._ledger.get_balances(as_of=day):
+            weight = self._weight(accounts.get(balance.account_id), member)
+            if weight is not None:
+                scoped.append(
+                    (replace(balance, balance=self._scale(balance.balance, weight)), weight)
+                )
+        return scoped
+
+    def _scoped_coverage(
+        self,
+        coverage: list[SnapshotCoverage],
+        accounts: dict[str, Account],
+        member: str | None,
+    ) -> list[SnapshotCoverage]:
+        return [c for c in coverage if self._weight(accounts.get(c.account_id), member) is not None]
+
+    @staticmethod
+    def _scale(money: Money, weight: Decimal) -> Money:
+        return money if weight == _FULL else Money(money.amount * weight, money.currency)
+
+    def _scale_position(self, position: PositionSnapshot, weight: Decimal) -> PositionSnapshot:
+        if weight == _FULL:
+            return position
+        return replace(
+            position,
+            quantity=position.quantity * weight,
+            market_value=self._scale(position.market_value, weight),
+            cost_basis=None
+            if position.cost_basis is None
+            else self._scale(position.cost_basis, weight),
+        )
+
+    @staticmethod
+    def _account_share(
+        account: Account | None, weight: Decimal, member: str | None
+    ) -> Decimal | None:
+        if member is None or account is None or account.owner != JOINT_OWNER:
+            return None
+        return weight
+
     def _resolve_date(self, as_of: date | None) -> date:
         return self._clock.today() if as_of is None else as_of
 
@@ -119,26 +192,33 @@ class ReportService:
         totals.by_type[kind].append(converted.base)
         totals.by_currency[native.currency].append(converted.base)
 
-    def net_worth(self, as_of: date | None = None) -> NetWorth:
+    def net_worth(self, as_of: date | None = None, member: str | None = None) -> NetWorth:
         day = self._resolve_date(as_of)
         accounts = self._account_lookup()
         totals = _Totals()
-        for position in self._ledger.get_positions(as_of=day):
+        for position, _ in self._scoped_positions(day, accounts, member):
             account = accounts.get(position.account_id)
             self._book(
                 totals, account, HoldingType.INVESTMENTS, position.market_value, position.as_of
             )
-        for balance in self._ledger.get_balances(as_of=day):
+        for balance, _ in self._scoped_balances(day, accounts, member):
             account = accounts.get(balance.account_id)
             self._book(totals, account, HoldingType.CASH, balance.balance, balance.as_of)
-        coverage = self._ledger.get_coverage(as_of=day)
-        covered = {c.account_id for c in coverage}
-        # Configured accounts with no snapshot on or before the date shown.
-        not_included = sorted(a.alias for a in self._configured or [] if a.id not in covered)
+        all_coverage = self._ledger.get_coverage(as_of=day)
+        coverage = self._scoped_coverage(all_coverage, accounts, member)
+        covered = {c.account_id for c in all_coverage}
+        # Configured accounts in the view with no snapshot on or before the date shown.
+        not_included = sorted(
+            a.alias
+            for a in self._configured or []
+            if a.id not in covered and self._weight(a, member) is not None
+        )
         all_values = [m for values in totals.by_type.values() for m in values]
         return NetWorth(
             total=self._sum(all_values),
-            by_owner={k: self._sum(v) for k, v in sorted(totals.by_owner.items())},
+            by_owner={}
+            if member is not None
+            else {k: self._sum(v) for k, v in sorted(totals.by_owner.items())},
             by_type={kind: self._sum(totals.by_type.get(kind, [])) for kind in HoldingType},
             by_currency={k: self._sum(v) for k, v in sorted(totals.by_currency.items())},
             complete=totals.collector.complete,
@@ -148,33 +228,56 @@ class ReportService:
             not_included=not_included,
         )
 
-    def _data_as_of(self, day: date, kind: SnapshotKind) -> date | None:
-        return max((c.as_of for c in self._ledger.get_coverage(day, kind)), default=None)
+    def _coverage(
+        self, day: date, kind: SnapshotKind, accounts: dict[str, Account], member: str | None
+    ) -> list[SnapshotCoverage]:
+        return self._scoped_coverage(self._ledger.get_coverage(day, kind), accounts, member)
+
+    def _has_snapshot_on(self, day: date, accounts: dict[str, Account], member: str) -> bool:
+        coverage = self._scoped_coverage(self._ledger.get_coverage(as_of=day), accounts, member)
+        return any(c.as_of == day for c in coverage)
 
     def net_worth_series(
-        self, start: date | None = None, end: date | None = None
+        self, start: date | None = None, end: date | None = None, member: str | None = None
     ) -> list[NetWorthPoint]:
         points: list[NetWorthPoint] = []
+        accounts = self._account_lookup()
         for day in self._ledger.snapshot_dates(start, end):
-            worth = self.net_worth(day)
+            # A member's series has points only on dates an account in the view has a snapshot.
+            if member is not None and not self._has_snapshot_on(day, accounts, member):
+                continue
+            worth = self.net_worth(day, member)
             points.append(NetWorthPoint(as_of=day, total=worth.total, complete=worth.complete))
         return points
 
-    def holdings(self, as_of: date | None = None) -> Holdings:
+    def holdings(self, as_of: date | None = None, member: str | None = None) -> Holdings:
         day = self._resolve_date(as_of)
         accounts = self._account_lookup()
-        positions = self._ledger.get_positions(as_of=day)
+        positions = self._scoped_positions(day, accounts, member)
         collector = _Collector(warnings=[])
-        converted = [(p, self._convert(p.market_value, p.as_of, collector)) for p in positions]
-        total = self._sum([v.base for _, v in converted if v.base is not None])
+        converted = [
+            (p, w, self._convert(p.market_value, p.as_of, collector)) for p, w in positions
+        ]
+        total = self._sum([v.base for _, _, v in converted if v.base is not None])
         by_class: dict[AssetClass, list[Money]] = defaultdict(list)
         by_currency: dict[str, list[Money]] = defaultdict(list)
         rows: list[HoldingRow] = []
-        for position, value in converted:
+        for position, weight, value in converted:
             if value.base is not None:
                 by_class[position.instrument.asset_class].append(value.base)
                 by_currency[position.market_value.currency].append(value.base)
-            rows.append(self._holding_row(position, value, total, accounts, collector))
+            account = accounts.get(position.account_id)
+            rows.append(
+                self._holding_row(
+                    position,
+                    value,
+                    total,
+                    account,
+                    collector,
+                    self._account_share(account, weight, member),
+                )
+            )
+        coverage = self._coverage(day, SnapshotKind.POSITIONS, accounts, member)
         return Holdings(
             rows=rows,
             by_asset_class={k: self._sum(v) for k, v in sorted(by_class.items())},
@@ -182,10 +285,8 @@ class ReportService:
             total=total,
             complete=collector.complete,
             warnings=collector.warnings,
-            data_as_of=self._data_as_of(day, SnapshotKind.POSITIONS),
-            stale_accounts=self._stale_aliases(
-                self._ledger.get_coverage(day, SnapshotKind.POSITIONS), accounts, day
-            ),
+            data_as_of=max((c.as_of for c in coverage), default=None),
+            stale_accounts=self._stale_aliases(coverage, accounts, day),
         )
 
     def _holding_row(
@@ -193,10 +294,10 @@ class ReportService:
         position: PositionSnapshot,
         value: Converted,
         total: Money,
-        accounts: dict[str, Account],
+        account: Account | None,
         collector: _Collector,
+        account_share: Decimal | None,
     ) -> HoldingRow:
-        account = accounts.get(position.account_id)
         cost = (
             None
             if position.cost_basis is None
@@ -222,6 +323,7 @@ class ReportService:
             gain=gain,
             gain_pct=self._gain_pct(value, cost),
             share=share,
+            account_share=account_share,
         )
 
     # Same-currency gains are computed natively so they survive a missing rate.
@@ -237,22 +339,23 @@ class ReportService:
             return None
         return None if denominator == 0 else numerator / denominator
 
-    def cash(self, as_of: date | None = None) -> CashView:
+    def cash(self, as_of: date | None = None, member: str | None = None) -> CashView:
         day = self._resolve_date(as_of)
         accounts = self._account_lookup()
-        balances = self._ledger.get_balances(as_of=day)
+        balances = self._scoped_balances(day, accounts, member)
         last_imports = self._ledger.latest_import_per_account()
         collector = _Collector(warnings=[])
-        rows = [self._cash_row(b, accounts, last_imports, collector) for b in balances]
+        rows = [
+            self._cash_row(b, accounts, last_imports, collector, w, member) for b, w in balances
+        ]
+        coverage = self._coverage(day, SnapshotKind.BALANCES, accounts, member)
         return CashView(
             rows=rows,
             total=self._sum([r.balance.base for r in rows if r.balance.base is not None]),
             complete=collector.complete,
             warnings=collector.warnings,
-            data_as_of=self._data_as_of(day, SnapshotKind.BALANCES),
-            stale_accounts=self._stale_aliases(
-                self._ledger.get_coverage(day, SnapshotKind.BALANCES), accounts, day
-            ),
+            data_as_of=max((c.as_of for c in coverage), default=None),
+            stale_accounts=self._stale_aliases(coverage, accounts, day),
         )
 
     def _cash_row(
@@ -261,6 +364,8 @@ class ReportService:
         accounts: dict[str, Account],
         last_imports: dict[str, datetime],
         collector: _Collector,
+        weight: Decimal,
+        member: str | None,
     ) -> CashRow:
         account = accounts.get(balance.account_id)
         return CashRow(
@@ -270,4 +375,5 @@ class ReportService:
             balance=self._convert(balance.balance, balance.as_of, collector),
             as_of=balance.as_of,
             last_import=last_imports.get(balance.account_id),
+            account_share=self._account_share(account, weight, member),
         )

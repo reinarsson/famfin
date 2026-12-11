@@ -94,6 +94,8 @@ currency = "USD"
 match = "9012"          # the last digits of the account identifier, never the full number
 ```
 
+An account shared by the household sets `owner = "joint"` and may add `share = 0.5` (the part counted in each member's view; default 0.5). Pages have a Household/member selector (`?member=<name>`).
+
 famfin links each account in an export to a configured account by matching the end of its
 identifier against `match`. Exactly one account must match: no match, or a match with several
 accounts, fails the file. Identifiers are only ever shown masked, for example `****012`.

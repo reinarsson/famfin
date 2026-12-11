@@ -27,3 +27,5 @@ td.empty { color: var(--muted); text-align: center; }
 .change.up { color: #1a7f37; }
 .change.down { color: #c23b3b; }
 .chart-box { position: relative; height: 320px; max-width: 100%; }
+nav.selector { margin-top: 0.4rem; font-size: 0.9rem; }
+.joint { color: var(--muted); font-size: 0.85em; margin-left: 0.4rem; }

@@ -10,5 +10,5 @@ blueprint_dirs = []
 # inbox = "~/Downloads/famfin"
 
 [household]
-# Short ids used as `owner` on accounts.
+# Short ids used as `owner` on accounts. "joint" is reserved for shared accounts.
 members = ["me"]

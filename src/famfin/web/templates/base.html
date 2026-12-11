@@ -10,14 +10,23 @@
   <header>
     <h1>famfin</h1>
     <nav>
-      <a href="/"{% if active == "net-worth" %} class="active"{% endif %}>Net worth</a>
-      <a href="/investments"{% if active == "investments" %} class="active"{% endif %}>Investments</a>
-      <a href="/cash"{% if active == "cash" %} class="active"{% endif %}>Cash</a>
+      <a href="/{{ member_query }}"{% if active == "net-worth" %} class="active"{% endif %}>Net worth</a>
+      <a href="/investments{{ member_query }}"{% if active == "investments" %} class="active"{% endif %}>Investments</a>
+      <a href="/cash{{ member_query }}"{% if active == "cash" %} class="active"{% endif %}>Cash</a>
     </nav>
+    {% if members %}
+    <nav class="selector" aria-label="View">
+      <a href="{{ page_path }}"{% if not member %} class="active" aria-current="page"{% endif %}>Household</a>
+      {% for name in members %}
+      <a href="{{ page_path }}?member={{ name | urlencode }}"{% if name == member %} class="active" aria-current="page"{% endif %}>{{ name }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
   </header>
   <main>
     <p class="as-of">
       {% if report.data_as_of %}Data as of <strong>{{ report.data_as_of.isoformat() }}</strong>{% else %}No data imported yet{% endif %}
+      {% if member %}Showing {{ member }}: own accounts plus joint accounts at their share.{% else %}Showing the household: every account once, at 100%.{% endif %}
       (today is {{ today.isoformat() }}; values in {{ currency }})
     </p>
     {% if not report.complete %}

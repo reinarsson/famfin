@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from urllib.parse import urlencode
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse
@@ -20,7 +21,20 @@ def render_page(
     currency: str,
     today: date,
     report: Report,
+    member: str | None = None,
     **extra: object,
 ) -> HTMLResponse:
-    context = {"active": active, "currency": currency, "today": today, "report": report, **extra}
+    members: tuple[str, ...] = request.app.state.members
+    context = {
+        "active": active,
+        "currency": currency,
+        "today": today,
+        "report": report,
+        "member": member,
+        "members": members,
+        # The selection travels as a query string on every link; absent means the household.
+        "member_query": "" if member is None else "?" + urlencode({"member": member}),
+        "page_path": request.url.path,
+        **extra,
+    }
     return templates.TemplateResponse(request, template, context)
