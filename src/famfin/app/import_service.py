@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ from famfin.domain.model import (
     FxRate,
     ImportBatch,
     PositionSnapshot,
+    SnapshotCoverage,
+    SnapshotKind,
     Transaction,
 )
 from famfin.ports import (
@@ -163,8 +166,17 @@ class ImportService:
             rates,
         )
         used = {a.id: a for a in accounts.values()}
+        coverage = _snapshot_coverage(
+            balances, positions, set(blueprint.blueprint.produces), batch_id
+        )
         saved = self._ledger.save_batch(
-            pending, stamped, balances, positions, list(used.values()), rates=rates
+            pending,
+            stamped,
+            balances,
+            positions,
+            list(used.values()),
+            rates=rates,
+            coverage=coverage,
         )
         batch = _with_saved_counts(pending, saved)
         year = _record_year(
@@ -224,6 +236,35 @@ def _with_saved_counts(batch: ImportBatch, saved: SaveResult) -> ImportBatch:
         warnings = (*warnings, skipped_warning(saved.transactions_skipped))
     counts = {**batch.counts, "transactions": saved.transactions_inserted}
     return replace(batch, counts=counts, warnings=warnings)
+
+
+# A file with an account's balances but no positions records an empty positions snapshot at the
+# newest date it has for that account (and the reverse); see docs/SPEC.md "Identity rules".
+def _snapshot_coverage(
+    balances: list[BalanceSnapshot],
+    positions: list[PositionSnapshot],
+    produced: set[str],
+    batch_id: str,
+) -> list[SnapshotCoverage]:
+    dates: dict[SnapshotKind, dict[str, set[date]]] = {
+        SnapshotKind.BALANCES: defaultdict(set),
+        SnapshotKind.POSITIONS: defaultdict(set),
+    }
+    for b in balances:
+        dates[SnapshotKind.BALANCES][b.account_id].add(b.as_of)
+    for p in positions:
+        dates[SnapshotKind.POSITIONS][p.account_id].add(p.as_of)
+    account_ids = set(dates[SnapshotKind.BALANCES]) | set(dates[SnapshotKind.POSITIONS])
+    covered: list[SnapshotCoverage] = []
+    for kind in SnapshotKind:
+        if kind.value not in produced:
+            continue
+        for account_id in sorted(account_ids):
+            own = dates[kind][account_id]
+            if not own:
+                own = {max(d for by_account in dates.values() for d in by_account[account_id])}
+            covered.extend(SnapshotCoverage(account_id, kind, day, batch_id) for day in sorted(own))
+    return covered
 
 
 # Lots are never merged and reasons omit amounts; see docs/SPEC.md "Import flow".

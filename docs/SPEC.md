@@ -116,6 +116,13 @@ Identity rules:
   replaces the whole snapshot of every (account, as_of) it contains (last writer wins): rows of
   that snapshot missing from the newer import are removed. Snapshots are replaced, never
   deduplicated.
+- Snapshot coverage: `snapshot_coverage` records, per (account, kind positions or balances,
+  as_of), that an import covered that snapshot, even when it holds no rows. A file that holds an
+  account's balances but no positions records an empty positions snapshot at the newest date the
+  file has for that account (and the reverse), only for kinds the blueprint produces; an account
+  with no snapshot records in a file covers nothing. A covered date replaces the rows of that
+  (account, kind, as_of), so a sold-out account stops showing old positions. Readers take the
+  latest covered date on or before the date asked, then its rows (possibly none).
 - FX rates are unique per (as_of, from_currency, to_currency) and are not tied to an account. A
   newer import replaces the stored rate (upsert). Within one file identical duplicates collapse
   (multi-statement files repeat the table); two different rates for the same key fail the file,
@@ -127,7 +134,7 @@ Identity rules:
 ### Currency conversion
 A blueprint may produce a `rates` record type (as_of, from_currency, to_currency, rate), where
 1 unit of from_currency = rate units of to_currency. Reports convert at report time with the
-`FxRates` port, as of the date being shown:
+`FxRates` port; reports convert each snapshot at its own `as_of` date:
 - Same currency: exactly 1.
 - Otherwise whichever is newer of the latest direct rate and the inverse of the latest reverse
   rate, both on or before the date; the direct rate wins a tie. No cross rates in v0.3.
@@ -136,6 +143,8 @@ A blueprint may produce a `rates` record type (as_of, from_currency, to_currency
   date.
 - A missing rate leaves the converted value empty, adds a warning naming the currency pair and
   date, and marks the total as incomplete. It is never dropped silently and never treated as 1.
+- Reports convert each snapshot at its own `as_of` date; an unconverted amount is excluded from
+  the total and every breakdown.
 
 ### Planned model changes (v0.4): transaction types
 
@@ -182,11 +191,13 @@ Rules:
 - SQLite 3.35 or newer is required (`INSERT ... RETURNING` counts inserted transactions); older
   versions are refused with a clear error.
 - `fx_rates` table (v0.3) keyed by (as_of, from_currency, to_currency). A version-1 database is
-  upgraded to 2 on open in one transaction (create `fx_rates`, then set `user_version = 2`).
-  Version 1 is the only version upgraded; a newer version is refused.
+  upgraded to 2 on open in one transaction (create `fx_rates` and `snapshot_coverage`, backfill
+  coverage from the dates of existing positions and balances, then set `user_version = 2`).
+  A version-2 database that lacks `snapshot_coverage` gets it created and backfilled the same way
+  on open. Version 1 is the only version upgraded; a newer version is refused.
 - `save_batch` runs in one transaction: batch row, accounts, transactions, then the batch counts
   are updated to what was actually inserted, and each (account, as_of) snapshot present is
-  deleted and re-inserted. Database errors surface as `LedgerError`.
+  deleted and re-inserted, and the batch's snapshot coverage is recorded. Database errors surface as `LedgerError`.
 
 ## Blueprints
 Full format in `docs/blueprints.md`. In short:
@@ -251,7 +262,8 @@ Details:
   the blueprint's declared source if it is a candidate, else the only candidate source; with
   several candidates the file fails.
 - Positions and balances in a file replace the stored snapshot of each (account, as_of) they
-  contain.
+  contain; snapshot coverage (Identity rules) also replaces an empty snapshot, for example the
+  positions of a sold-out account.
 - `famfin show positions --date D` shows, per account, the latest snapshot on or before D.
 - Archive year: the year of the latest record date in the file (as_of or booking date; rate
   dates count too).
@@ -273,7 +285,7 @@ deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match 
 Local web pages, read-only on the ledger.
 - All values are in the base currency from `famfin.toml`. Every page shows "data as of" (the
   latest snapshot date shown) and flags accounts whose latest snapshot is more than 7 days older
-  than today (today from the injected Clock). Accounts are shown by alias; identifiers only
+  than the date shown (today by default, from the injected Clock). Accounts are shown by alias; identifiers only
   masked (S5).
 - Net worth: total; by owner; by type (investments = market value of positions; cash = all
   balance snapshots, including cash held at a broker); by currency. Line chart in the base
@@ -282,7 +294,7 @@ Local web pages, read-only on the ledger.
   account on or before that date. "Latest snapshot" is taken per (account, record type): the
   latest positions snapshot and the latest balance snapshot of each account, each on or before
   the date. Stale accounts keep contributing their latest values and are flagged. Configured
-  accounts with no snapshot at all are listed as "not included in net worth" (for example
+  accounts with no snapshot on or before the date shown are listed as "not included in net worth" (for example
   card accounts that only import transactions).
 - Investments: holdings per account with symbol, quantity, price, value in base currency, cost,
   unrealized gain (amount and %; empty when the source gives no cost basis) and share of
@@ -291,8 +303,16 @@ Local web pages, read-only on the ledger.
   that account.
 - Conversion follows "Currency conversion"; an incomplete total is labelled as such and the
   warnings are listed on the page.
-- Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (date,
-  value), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
+- Each snapshot is converted at its own `as_of` date, so a stale account keeps the rate of its
+  snapshot date. An amount without a rate is excluded from the total and from every breakdown.
+- A cost basis without a rate leaves the gain empty and adds a warning, but does not mark the
+  total incomplete, because cost is in no total.
+- A broker or account with balances in several currencies shows one cash row per currency.
+- "Age of the latest import" is the time since the newest batch that wrote rows (transactions,
+  balances or positions) for the account; a re-import whose rows were all skipped as duplicates
+  does not count.
+- Report results are value objects: `NetWorth` (totals and breakdowns), `NetWorthPoint` (as_of,
+  total, complete), `Holdings` and `CashView`, each carrying its warnings and an incomplete flag.
 
 ## CLI (v0.1)
 - famfin init

@@ -1,29 +1,273 @@
 from __future__ import annotations
 
-from datetime import date
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
 
-from famfin.domain.model import PositionSnapshot
-from famfin.ports import LedgerRepository
+from famfin.app.report_models import (
+    STALE_AFTER_DAYS,
+    CashRow,
+    CashView,
+    Converted,
+    HoldingRow,
+    Holdings,
+    HoldingType,
+    NetWorth,
+    NetWorthPoint,
+)
+from famfin.domain.model import (
+    Account,
+    AssetClass,
+    BalanceSnapshot,
+    PositionSnapshot,
+    SnapshotCoverage,
+    SnapshotKind,
+)
+from famfin.domain.money import Money
+from famfin.ports import Clock, FxRates, LedgerRepository
+
+# Owner label for amounts whose account is not known to the ledger or the configuration.
+UNKNOWN_OWNER = "unknown"
+
+
+@dataclass
+class _Collector:
+    warnings: list[str]
+    complete: bool = True
+
+    def add_warning(self, text: str) -> None:
+        if text not in self.warnings:
+            self.warnings.append(text)
+
+
+@dataclass
+class _Totals:
+    collector: _Collector = field(default_factory=lambda: _Collector(warnings=[]))
+    by_owner: dict[str, list[Money]] = field(default_factory=lambda: defaultdict(list))
+    by_type: dict[HoldingType, list[Money]] = field(default_factory=lambda: defaultdict(list))
+    by_currency: dict[str, list[Money]] = field(default_factory=lambda: defaultdict(list))
 
 
 class ReportService:
-    def __init__(self, ledger: LedgerRepository) -> None:
-        self._ledger = ledger
-
-    def account_aliases(self) -> dict[str, str]:
-        return {a.id: a.alias for a in self._ledger.accounts()}
-
-    def positions(
+    def __init__(
         self,
-        as_of: date | None = None,
-        account_alias: str | None = None,
-    ) -> list[PositionSnapshot]:
-        if account_alias is None:
-            return self._ledger.get_positions(as_of=as_of)
-        ids = [a.id for a in self._ledger.accounts() if a.alias == account_alias]
-        if not ids:
-            raise ValueError(f"no account with alias '{account_alias}'")
-        found: list[PositionSnapshot] = []
-        for account_id in ids:
-            found.extend(self._ledger.get_positions(as_of=as_of, account_id=account_id))
-        return found
+        ledger: LedgerRepository,
+        fx: FxRates,
+        base_currency: str,
+        clock: Clock,
+        accounts: list[Account] | None = None,
+    ) -> None:
+        self._ledger = ledger
+        self._fx = fx
+        self._base_currency = base_currency
+        self._clock = clock
+        self._configured = accounts
+
+    # Valuation date is the snapshot's own as_of, so a stale account is valued at its last known
+    # rate rather than today's; see docs/SPEC.md "Currency conversion".
+    def _convert(
+        self, native: Money, as_of: date, collector: _Collector, *, in_total: bool = True
+    ) -> Converted:
+        base = self._base_currency
+        quote = self._fx.rate(native.currency, base, as_of)
+        pair = f"{native.currency}/{base}"
+        if quote is None:
+            collector.complete = collector.complete and not in_total
+            collector.add_warning(f"no FX rate {pair} on or before {as_of}; value not included")
+            return Converted(native=native, rate=None, rate_as_of=None, base=None)
+        if (as_of - quote.as_of).days > STALE_AFTER_DAYS:
+            collector.add_warning(f"FX rate {pair} is from {quote.as_of}, old for {as_of}")
+        return Converted(
+            native=native,
+            rate=quote.rate,
+            rate_as_of=quote.as_of,
+            base=Money(native.amount * quote.rate, base),
+        )
+
+    def _account_lookup(self) -> dict[str, Account]:
+        known = {a.id: a for a in self._ledger.accounts()}
+        known.update({a.id: a for a in self._configured or []})
+        return known
+
+    def _resolve_date(self, as_of: date | None) -> date:
+        return self._clock.today() if as_of is None else as_of
+
+    def _sum(self, values: list[Money]) -> Money:
+        return Money(sum((v.amount for v in values), Decimal(0)), self._base_currency)
+
+    # Staleness is measured against the date shown, so historical reports are not all stale.
+    @staticmethod
+    def _stale_aliases(
+        coverage: list[SnapshotCoverage], accounts: dict[str, Account], day: date
+    ) -> list[str]:
+        stale = {c.account_id for c in coverage if (day - c.as_of).days > STALE_AFTER_DAYS}
+        return sorted(accounts[a].alias if a in accounts else a for a in stale)
+
+    def _book(
+        self,
+        totals: _Totals,
+        account: Account | None,
+        kind: HoldingType,
+        native: Money,
+        snapshot_date: date,
+    ) -> None:
+        converted = self._convert(native, snapshot_date, totals.collector)
+        if converted.base is None:
+            return
+        totals.by_owner[account.owner if account else UNKNOWN_OWNER].append(converted.base)
+        totals.by_type[kind].append(converted.base)
+        totals.by_currency[native.currency].append(converted.base)
+
+    def net_worth(self, as_of: date | None = None) -> NetWorth:
+        day = self._resolve_date(as_of)
+        accounts = self._account_lookup()
+        totals = _Totals()
+        for position in self._ledger.get_positions(as_of=day):
+            account = accounts.get(position.account_id)
+            self._book(
+                totals, account, HoldingType.INVESTMENTS, position.market_value, position.as_of
+            )
+        for balance in self._ledger.get_balances(as_of=day):
+            account = accounts.get(balance.account_id)
+            self._book(totals, account, HoldingType.CASH, balance.balance, balance.as_of)
+        coverage = self._ledger.get_coverage(as_of=day)
+        covered = {c.account_id for c in coverage}
+        # Configured accounts with no snapshot on or before the date shown.
+        not_included = sorted(a.alias for a in self._configured or [] if a.id not in covered)
+        all_values = [m for values in totals.by_type.values() for m in values]
+        return NetWorth(
+            total=self._sum(all_values),
+            by_owner={k: self._sum(v) for k, v in sorted(totals.by_owner.items())},
+            by_type={kind: self._sum(totals.by_type.get(kind, [])) for kind in HoldingType},
+            by_currency={k: self._sum(v) for k, v in sorted(totals.by_currency.items())},
+            complete=totals.collector.complete,
+            warnings=totals.collector.warnings,
+            data_as_of=max((c.as_of for c in coverage), default=None),
+            stale_accounts=self._stale_aliases(coverage, accounts, day),
+            not_included=not_included,
+        )
+
+    def _data_as_of(self, day: date, kind: SnapshotKind) -> date | None:
+        return max((c.as_of for c in self._ledger.get_coverage(day, kind)), default=None)
+
+    def net_worth_series(
+        self, start: date | None = None, end: date | None = None
+    ) -> list[NetWorthPoint]:
+        points: list[NetWorthPoint] = []
+        for day in self._ledger.snapshot_dates(start, end):
+            worth = self.net_worth(day)
+            points.append(NetWorthPoint(as_of=day, total=worth.total, complete=worth.complete))
+        return points
+
+    def holdings(self, as_of: date | None = None) -> Holdings:
+        day = self._resolve_date(as_of)
+        accounts = self._account_lookup()
+        positions = self._ledger.get_positions(as_of=day)
+        collector = _Collector(warnings=[])
+        converted = [(p, self._convert(p.market_value, p.as_of, collector)) for p in positions]
+        total = self._sum([v.base for _, v in converted if v.base is not None])
+        by_class: dict[AssetClass, list[Money]] = defaultdict(list)
+        by_currency: dict[str, list[Money]] = defaultdict(list)
+        rows: list[HoldingRow] = []
+        for position, value in converted:
+            if value.base is not None:
+                by_class[position.instrument.asset_class].append(value.base)
+                by_currency[position.market_value.currency].append(value.base)
+            rows.append(self._holding_row(position, value, total, accounts, collector))
+        return Holdings(
+            rows=rows,
+            by_asset_class={k: self._sum(v) for k, v in sorted(by_class.items())},
+            by_currency={k: self._sum(v) for k, v in sorted(by_currency.items())},
+            total=total,
+            complete=collector.complete,
+            warnings=collector.warnings,
+            data_as_of=self._data_as_of(day, SnapshotKind.POSITIONS),
+            stale_accounts=self._stale_aliases(
+                self._ledger.get_coverage(day, SnapshotKind.POSITIONS), accounts, day
+            ),
+        )
+
+    def _holding_row(
+        self,
+        position: PositionSnapshot,
+        value: Converted,
+        total: Money,
+        accounts: dict[str, Account],
+        collector: _Collector,
+    ) -> HoldingRow:
+        account = accounts.get(position.account_id)
+        cost = (
+            None
+            if position.cost_basis is None
+            else self._convert(position.cost_basis, position.as_of, collector, in_total=False)
+        )
+        gain = None
+        if cost is not None and value.base is not None and cost.base is not None:
+            gain = Money(value.base.amount - cost.base.amount, self._base_currency)
+        share = None
+        if value.base is not None and total.amount != 0:
+            share = value.base.amount / total.amount
+        return HoldingRow(
+            account_alias=account.alias if account else position.account_id,
+            owner=account.owner if account else UNKNOWN_OWNER,
+            symbol=position.instrument.symbol,
+            isin=position.instrument.isin,
+            asset_class=position.instrument.asset_class,
+            as_of=position.as_of,
+            quantity=position.quantity,
+            price=position.price,
+            value=value,
+            cost=cost,
+            gain=gain,
+            gain_pct=self._gain_pct(value, cost),
+            share=share,
+        )
+
+    # Same-currency gains are computed natively so they survive a missing rate.
+    @staticmethod
+    def _gain_pct(value: Converted, cost: Converted | None) -> Decimal | None:
+        if cost is None:
+            return None
+        if cost.native.currency == value.native.currency:
+            numerator, denominator = value.native.amount - cost.native.amount, cost.native.amount
+        elif value.base is not None and cost.base is not None:
+            numerator, denominator = value.base.amount - cost.base.amount, cost.base.amount
+        else:
+            return None
+        return None if denominator == 0 else numerator / denominator
+
+    def cash(self, as_of: date | None = None) -> CashView:
+        day = self._resolve_date(as_of)
+        accounts = self._account_lookup()
+        balances = self._ledger.get_balances(as_of=day)
+        last_imports = self._ledger.latest_import_per_account()
+        collector = _Collector(warnings=[])
+        rows = [self._cash_row(b, accounts, last_imports, collector) for b in balances]
+        return CashView(
+            rows=rows,
+            total=self._sum([r.balance.base for r in rows if r.balance.base is not None]),
+            complete=collector.complete,
+            warnings=collector.warnings,
+            data_as_of=self._data_as_of(day, SnapshotKind.BALANCES),
+            stale_accounts=self._stale_aliases(
+                self._ledger.get_coverage(day, SnapshotKind.BALANCES), accounts, day
+            ),
+        )
+
+    def _cash_row(
+        self,
+        balance: BalanceSnapshot,
+        accounts: dict[str, Account],
+        last_imports: dict[str, datetime],
+        collector: _Collector,
+    ) -> CashRow:
+        account = accounts.get(balance.account_id)
+        return CashRow(
+            account_alias=account.alias if account else balance.account_id,
+            owner=account.owner if account else UNKNOWN_OWNER,
+            currency=balance.balance.currency,
+            balance=self._convert(balance.balance, balance.as_of, collector),
+            as_of=balance.as_of,
+            last_import=last_imports.get(balance.account_id),
+        )

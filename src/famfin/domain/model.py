@@ -29,6 +29,11 @@ class AssetClass(enum.StrEnum):
     OTHER = "OTHER"
 
 
+class SnapshotKind(enum.StrEnum):
+    POSITIONS = "positions"
+    BALANCES = "balances"
+
+
 @dataclass(frozen=True)
 class Source:
     id: str
@@ -81,6 +86,16 @@ class Instrument:
     isin: str | None
     asset_class: AssetClass
     currency: str
+
+
+# An import covered (account, kind, as_of), even with no rows: a sold-out account has an empty
+# positions snapshot. See docs/SPEC.md "Identity rules".
+@dataclass(frozen=True)
+class SnapshotCoverage:
+    account_id: str
+    kind: SnapshotKind
+    as_of: date
+    batch_id: str
 
 
 # Unique per (account, as_of, instrument incl. ISIN); replaced as a whole snapshot like balances.

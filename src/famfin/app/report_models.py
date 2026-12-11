@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+from famfin.domain.model import AssetClass
+from famfin.domain.money import Money
+
+# Also the maximum age of an FX rate before a warning; see docs/SPEC.md "Currency conversion".
+STALE_AFTER_DAYS = 7
+
+
+class HoldingType(enum.StrEnum):
+    INVESTMENTS = "investments"
+    CASH = "cash"
+
+
+# base is None exactly when no rate was found; such amounts are never added to totals.
+@dataclass(frozen=True, kw_only=True)
+class Converted:
+    native: Money
+    rate: Decimal | None
+    rate_as_of: date | None
+    base: Money | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class HoldingRow:
+    account_alias: str
+    owner: str
+    symbol: str
+    isin: str | None
+    asset_class: AssetClass
+    as_of: date
+    quantity: Decimal
+    price: Money
+    value: Converted
+    cost: Converted | None
+    gain: Money | None
+    gain_pct: Decimal | None
+    share: Decimal | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Holdings:
+    rows: list[HoldingRow]
+    by_asset_class: dict[AssetClass, Money]
+    by_currency: dict[str, Money]
+    total: Money
+    complete: bool
+    warnings: list[str]
+    data_as_of: date | None
+    stale_accounts: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class CashRow:
+    account_alias: str
+    owner: str
+    currency: str
+    balance: Converted
+    as_of: date
+    last_import: datetime | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CashView:
+    rows: list[CashRow]
+    total: Money
+    complete: bool
+    warnings: list[str]
+    data_as_of: date | None
+    stale_accounts: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class NetWorth:
+    total: Money
+    by_owner: dict[str, Money]
+    by_type: dict[HoldingType, Money]
+    # Keyed by native currency, valued in the base currency.
+    by_currency: dict[str, Money]
+    complete: bool
+    warnings: list[str]
+    data_as_of: date | None
+    stale_accounts: list[str]
+    not_included: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class NetWorthPoint:
+    as_of: date
+    total: Money
+    complete: bool

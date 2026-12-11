@@ -16,8 +16,8 @@ from typer.testing import CliRunner
 from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
+from famfin.app.positions import PositionListing
 from famfin.app.registry import ParserRegistry
-from famfin.app.reports import ReportService
 from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
@@ -311,11 +311,21 @@ def test_deduplicator_stamps_ids(home: Path) -> None:
 def test_report_service_alias_lookup(home: Path) -> None:
     write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
     assert run("import")[0] == 0
-    reports = ReportService(repo(home))
+    ledger = repo(home)
+    reports = PositionListing(ledger)
     assert len(reports.positions(account_alias="Broker A")) == 2
     assert len(reports.positions()) == 3
     with pytest.raises(ValueError, match="no account with alias"):
         reports.positions(account_alias="x")
+
+
+def test_show_positions_bare_home_without_config_reports_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAMFIN_HOME", str(tmp_path / "bare"))
+    code, out = run("show", "positions")
+    assert code == 0, out
+    assert "No positions found." in out
 
 
 @pytest.fixture

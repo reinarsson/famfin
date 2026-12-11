@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -13,6 +13,8 @@ from famfin.domain.model import (
     FxRate,
     ImportBatch,
     PositionSnapshot,
+    SnapshotCoverage,
+    SnapshotKind,
     Transaction,
 )
 
@@ -91,6 +93,7 @@ class LedgerRepository(Protocol):
         accounts: list[Account],
         *,
         rates: list[FxRate],
+        coverage: list[SnapshotCoverage] | None = None,
     ) -> SaveResult: ...
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool: ...
@@ -102,6 +105,20 @@ class LedgerRepository(Protocol):
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[PositionSnapshot]: ...
+
+    def get_balances(
+        self,
+        as_of: date | None = None,
+        account_id: str | None = None,
+    ) -> list[BalanceSnapshot]: ...
+
+    def get_coverage(
+        self, as_of: date | None = None, kind: SnapshotKind | None = None
+    ) -> list[SnapshotCoverage]: ...
+
+    def snapshot_dates(self, start: date | None = None, end: date | None = None) -> list[date]: ...
+
+    def latest_import_per_account(self) -> dict[str, datetime]: ...
 
     def accounts(self) -> list[Account]: ...
 
@@ -132,3 +149,9 @@ class FxRates(Protocol):
     """Access to historical foreign-exchange rates."""
 
     def rate(self, from_currency: str, to_currency: str, as_of: date) -> FxQuote | None: ...
+
+
+class Clock(Protocol):
+    """Source of today's date, injected so reports are testable."""
+
+    def today(self) -> date: ...
