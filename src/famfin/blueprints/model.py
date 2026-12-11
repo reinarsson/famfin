@@ -483,7 +483,7 @@ class Blueprint(BaseModel):
             where = f"[period.fields] {field_name}"
             if field_name not in PERIOD_FIELDS:
                 problems.append(f"{where}: not a period field (start, end)")
-            elif mapping.source_kind not in allowed:
+            if mapping.source_kind not in allowed:
                 problems.append(f"{where}: {mapping.source_kind} is not valid for a period")
             if mapping.sign is not None or mapping.decimals is not None:
                 problems.append(f"{where}: sign and decimals only apply to number fields")
