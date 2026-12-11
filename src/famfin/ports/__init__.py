@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -103,6 +103,16 @@ class LedgerRepository(Protocol):
         account_id: str | None = None,
     ) -> list[PositionSnapshot]: ...
 
+    def get_balances(
+        self,
+        as_of: date | None = None,
+        account_id: str | None = None,
+    ) -> list[BalanceSnapshot]: ...
+
+    def snapshot_dates(self, start: date | None = None, end: date | None = None) -> list[date]: ...
+
+    def latest_import_per_account(self) -> dict[str, datetime]: ...
+
     def accounts(self) -> list[Account]: ...
 
     def latest_rate(
@@ -132,3 +142,9 @@ class FxRates(Protocol):
     """Access to historical foreign-exchange rates."""
 
     def rate(self, from_currency: str, to_currency: str, as_of: date) -> FxQuote | None: ...
+
+
+class Clock(Protocol):
+    """Source of today's date, injected so reports are testable."""
+
+    def today(self) -> date: ...

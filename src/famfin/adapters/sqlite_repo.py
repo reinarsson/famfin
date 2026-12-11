@@ -423,3 +423,69 @@ class SqliteLedgerRepository:
             )
             for r in rows
         ]
+
+    def get_balances(
+        self,
+        as_of: date | None = None,
+        account_id: str | None = None,
+    ) -> list[BalanceSnapshot]:
+        b = schema.balances.c
+        newest = schema.balances.alias("newest")
+        latest = select(func.max(newest.c.as_of)).where(newest.c.account_id == b.account_id)
+        if as_of is not None:
+            latest = latest.where(newest.c.as_of <= as_of.isoformat())
+        stmt = select(schema.balances).where(b.as_of == latest.scalar_subquery())
+        if account_id is not None:
+            stmt = stmt.where(b.account_id == account_id)
+        stmt = stmt.order_by(b.account_id, b.as_of, b.currency)
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).mappings().all()
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading balances") from None
+        return [
+            BalanceSnapshot(
+                account_id=r[b.account_id],
+                as_of=date.fromisoformat(r[b.as_of]),
+                balance=Money(r[b.amount], r[b.currency]),
+                batch_id=r[b.batch_id],
+            )
+            for r in rows
+        ]
+
+    def snapshot_dates(self, start: date | None = None, end: date | None = None) -> list[date]:
+        parts = []
+        for table in (schema.positions, schema.balances):
+            part = select(table.c.as_of)
+            if start is not None:
+                part = part.where(table.c.as_of >= start.isoformat())
+            if end is not None:
+                part = part.where(table.c.as_of <= end.isoformat())
+            parts.append(part)
+        stmt = parts[0].union(parts[1]).order_by("as_of")
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).all()
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading snapshot dates") from None
+        return [date.fromisoformat(r[0]) for r in rows]
+
+    # "Latest import" is the newest batch that wrote any row for the account; a re-import whose
+    # rows were all skipped as duplicates writes none; see docs/SPEC.md "Views (v0.3)".
+    def latest_import_per_account(self) -> dict[str, datetime]:
+        written = [
+            select(t.c.account_id, t.c.batch_id)
+            for t in (schema.transactions, schema.balances, schema.positions)
+        ]
+        rows_of = written[0].union(written[1], written[2]).subquery("written")
+        stmt = (
+            select(rows_of.c.account_id, func.max(schema.batches.c.imported_at))
+            .join(schema.batches, schema.batches.c.id == rows_of.c.batch_id)
+            .group_by(rows_of.c.account_id)
+        )
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(stmt).all()
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading imports") from None
+        return {account_id: datetime.fromisoformat(stamp) for account_id, stamp in rows}
