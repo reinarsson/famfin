@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -12,7 +12,10 @@ from famfin.web.formatting import (
     format_percent,
     format_price,
     format_quantity,
+    format_signed_amount,
+    format_signed_percent,
     money_filter,
+    no_rate_filter,
     percent_filter,
     price_filter,
     quantity_filter,
@@ -68,7 +71,7 @@ def test_format_percent_scales_a_ratio(value: str, expected: str) -> None:
     assert format_percent(Decimal(value)) == expected
 
 
-def test_filters_render_none_as_em_dash_with_reason() -> None:
+def test_filters_none_value_renders_em_dash_with_reason() -> None:
     for rendered in (
         money_filter(None, "no cost basis"),
         quantity_filter(None),
@@ -79,23 +82,24 @@ def test_filters_render_none_as_em_dash_with_reason() -> None:
     assert 'title="no cost basis"' in money_filter(None, "no cost basis")
 
 
-def test_money_filter_escapes_the_reason() -> None:
+def test_money_filter_html_reason_is_escaped() -> None:
     assert "<script>" not in money_filter(None, "<script>")
 
 
-def test_filters_format_present_values() -> None:
+def test_filters_present_values_are_formatted() -> None:
     assert money_filter(Decimal("5")) == "5.00"
     assert quantity_filter(Decimal("5.50")) == "5.5"
     assert price_filter(Decimal("5")) == "5.00"
     assert percent_filter(Decimal("0.5")) == "50.00%"
 
 
-def test_age_filter_reports_days_and_never() -> None:
+def test_age_filter_utc_moment_reports_days_in_the_given_zone() -> None:
     today = date(2025, 3, 31)
+    utc_evening = datetime(2025, 3, 30, 23, 30, tzinfo=UTC)
     assert age_filter(None, today) == "never imported"
-    assert age_filter(datetime(2025, 3, 31, 8, tzinfo=UTC), today) == "today"
-    assert age_filter(datetime(2025, 3, 30, 8, tzinfo=UTC), today) == "1 day ago (2025-03-30)"
-    assert age_filter(datetime(2025, 3, 1, 8, tzinfo=UTC), today) == "30 days ago (2025-03-01)"
+    assert age_filter(utc_evening, today, UTC) == "1 day ago (2025-03-30)"
+    assert age_filter(utc_evening, today, timezone(timedelta(hours=2))) == "today"
+    assert age_filter(datetime(2025, 3, 1, 8, tzinfo=UTC), today, UTC) == "30 days ago (2025-03-01)"
 
 
 @pytest.mark.parametrize(
@@ -107,13 +111,29 @@ def test_age_filter_reports_days_and_never() -> None:
         (SeriesRange.ALL, None),
     ],
 )
-def test_range_start_counts_back_from_the_report_date(
+def test_range_start_each_range_counts_back_from_the_report_date(
     selected: SeriesRange, expected: date | None
 ) -> None:
     assert range_start(selected, date(2025, 3, 31)) == expected
 
 
-def test_months_before_clamps_to_month_end_across_years() -> None:
+def test_months_before_month_end_clamps_across_years() -> None:
     assert months_before(date(2025, 3, 31), 1) == date(2025, 2, 28)
     assert months_before(date(2024, 3, 31), 1) == date(2024, 2, 29)
     assert months_before(date(2025, 1, 15), 3) == date(2024, 10, 15)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("5", "+5.00"), ("-5", "-5.00"), ("0", "0.00"), ("0.001", "0.00")]
+)
+def test_format_signed_amount_marks_only_nonzero_positive(value: str, expected: str) -> None:
+    assert format_signed_amount(Decimal(value)) == expected
+
+
+def test_format_signed_percent_marks_positive_ratio() -> None:
+    assert format_signed_percent(Decimal("0.1")) == "+10.00%"
+    assert format_signed_percent(Decimal("-0.1")) == "-10.00%"
+
+
+def test_no_rate_filter_names_the_pair() -> None:
+    assert no_rate_filter("GBP", "CHF") == "no exchange rate GBP/CHF; not included"
