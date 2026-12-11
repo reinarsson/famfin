@@ -103,14 +103,14 @@ class DelimitedParser:
             if cond is not None and cond.column is not None:
                 need(cond.column, "skip condition")
 
-        out: list[tuple[str, int, Any]] = []
+        out: list[tuple[str | None, int, Any]] = []
         for number, row in numbered:
             if _skipped(opts.skip_rows_where, index, row) or _skipped(
                 section.skip_where, index, row
             ):
                 continue
             try:
-                key = self._key(blueprint, index, row, keys)
+                key = None if name == "rates" else self._key(blueprint, index, row, keys)
                 values = {
                     field_name: _value(field_name, mapping, index, row, blueprint)
                     for field_name, mapping in section.fields.items()
@@ -206,11 +206,11 @@ def _debit_credit(
 
 
 def _take(
-    name: str, section: Section, rows: list[tuple[str, int, Any]]
-) -> list[tuple[str, int, Any]]:
+    name: str, section: Section, rows: list[tuple[str | None, int, Any]]
+) -> list[tuple[str | None, int, Any]]:
     if name != "balances" or section.take is None:
         return rows
-    kept: dict[tuple[str, Any], tuple[str, int, Any]] = {}
+    kept: dict[tuple[str | None, Any], tuple[str | None, int, Any]] = {}
     for item in rows:
         key, _, rec = item
         ident = (key, rec.as_of) if section.take == "last_row_per_day" else (key, None)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -14,11 +15,14 @@ from famfin.blueprints.model import (
 from famfin.domain.model import (
     AssetClass,
     BalanceSnapshot,
+    FxRate,
     Instrument,
     PositionSnapshot,
     Transaction,
 )
 from famfin.domain.money import Money
+
+ISO_CURRENCY = re.compile(r"[A-Z]{3}")
 
 
 # The message never contains the offending value. See docs/SPEC.md S5.
@@ -200,14 +204,41 @@ def make_position(values: dict[str, Any], key: str) -> PositionSnapshot:
     )
 
 
+def _rate_currency(values: dict[str, Any], name: str) -> str:
+    text = values.get(name)
+    code = text.strip() if isinstance(text, str) else ""
+    # ASCII first: str.upper() maps some non-ASCII letters to ASCII ones.
+    if not code.isascii() or not ISO_CURRENCY.fullmatch(code.upper()):
+        raise FieldError(f"field {name}: not a 3-letter currency code")
+    return code.upper()
+
+
+def make_rate(values: dict[str, Any]) -> FxRate:
+    rate = values["rate"]
+    if rate <= 0:
+        raise FieldError("field rate: must be greater than 0")
+    return FxRate(
+        as_of=values["as_of"],
+        from_currency=_rate_currency(values, "from_currency"),
+        to_currency=_rate_currency(values, "to_currency"),
+        rate=rate,
+        batch_id="",
+    )
+
+
 def build(
-    record_type: RecordType, values: dict[str, Any], key: str
-) -> Transaction | BalanceSnapshot | PositionSnapshot:
+    record_type: RecordType, values: dict[str, Any], key: str | None
+) -> Transaction | BalanceSnapshot | PositionSnapshot | FxRate:
     for name in REQUIRED_FIELDS[record_type]:
         if values.get(name) is None:
             raise FieldError(f"field {name}: required value is missing")
-    if record_type == "transactions":
-        return make_transaction(values, key)
-    if record_type == "balances":
-        return make_balance(values, key)
-    return make_position(values, key)
+    if record_type == "rates":
+        return make_rate(values)
+    assert key is not None
+    match record_type:
+        case "transactions":
+            return make_transaction(values, key)
+        case "balances":
+            return make_balance(values, key)
+        case "positions":
+            return make_position(values, key)

@@ -109,7 +109,8 @@ class XmlParser:
                     try:
                         if shared is None:
                             shared = self._shared(section.container_fields, container)
-                        key = self._key(blueprint, container, keys)
+                        # Rates belong to no account; a rates-only container registers none.
+                        key = None if name == "rates" else self._key(blueprint, container, keys)
                         values = dict(shared)
                         for field_name, mapping in section.fields.items():
                             values[field_name] = self._value(field_name, mapping, element)

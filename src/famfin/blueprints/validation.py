@@ -40,6 +40,12 @@ _GETTERS: dict[str, dict[str, Callable[[Any], Any]]] = {
         "market_value": lambda r: r.market_value.amount,
         "cost_basis": lambda r: r.cost_basis and r.cost_basis.amount,
     },
+    "rates": {
+        "as_of": lambda r: r.as_of,
+        "from_currency": lambda r: r.from_currency,
+        "to_currency": lambda r: r.to_currency,
+        "rate": lambda r: r.rate,
+    },
 }
 
 
@@ -81,6 +87,7 @@ def validate_result(blueprint: Blueprint, result: ParseResult) -> None:
         "transactions": result.transactions,
         "balances": result.balances,
         "positions": result.positions,
+        "rates": result.rates,
     }
     failures: list[str] = []
     total = sum(len(v) for v in records.values())
@@ -99,7 +106,9 @@ def validate_result(blueprint: Blueprint, result: ParseResult) -> None:
     if rules.currencies:
         allowed = {c.upper() for c in rules.currencies}
         for record_type, rows in records.items():
-            getter = _GETTERS[record_type]["currency"]
+            getter = _GETTERS[record_type].get("currency")
+            if getter is None:
+                continue
             outside = sum(1 for r in rows if str(getter(r)).upper() not in allowed)
             if outside:
                 failures.append(

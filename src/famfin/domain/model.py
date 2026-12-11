@@ -97,6 +97,17 @@ class PositionSnapshot:
     batch_id: str
 
 
+# Unique per (as_of, from_currency, to_currency), not tied to an account: 1 from = rate to.
+# See docs/SPEC.md "Identity rules".
+@dataclass(frozen=True)
+class FxRate:
+    as_of: date
+    from_currency: str
+    to_currency: str
+    rate: Decimal
+    batch_id: str
+
+
 @dataclass(frozen=True)
 class ImportBatch:
     id: str
