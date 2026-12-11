@@ -111,6 +111,41 @@ Identity rules:
   that snapshot missing from the newer import are removed. Snapshots are replaced, never
   deduplicated.
 
+### Planned model changes (v0.4): transaction types
+
+v0.1 has one `Transaction` type for money movements. From v0.4, when the broker's trade and
+cash-activity sections are imported, `Transaction` becomes an abstract base with two concrete
+types. Everything that only needs "money in and out of an account" (cash flow, balance checks,
+net worth changes) works on the base; type-specific views use the subtype.
+
+- Transaction (abstract base): id, account_id, booking_date, amount: Money (signed net cash effect
+  on the account), description, external_id | None, fingerprint, batch_id.
+- CashTransaction(Transaction): kind: CashKind, value_date, original_amount: Money | None,
+  counterparty, reference, instrument: Instrument | None (for dividends and withholding tax),
+  category_id, transfer_id.
+- CashKind: PAYMENT, CARD, TRANSFER, DEPOSIT, WITHDRAWAL, DIVIDEND, WITHHOLDING_TAX, INTEREST,
+  FEE, OTHER.
+- Trade(Transaction): instrument: Instrument, side: BUY | SELL, quantity, price: Money,
+  commission: Money, settle_date, realized_pnl: Money | None. `amount` is the trade's net cash
+  (proceeds or cost including commission), so a trade is never stored a second time as a
+  CashTransaction.
+
+Rules:
+- Deduplication key: `external_id` when the blueprint maps one (for example a trade or transaction
+  id), otherwise `fingerprint` with occurrence counter. Brokers and camt.053 provide ids; many
+  bank and card CSV exports do not.
+- Only CashTransactions are categorized and matched as transfers. Trades are investment activity,
+  not spending.
+- Realized gains come from the source (`realized_pnl`) where provided; famfin does not recompute
+  cost basis in v0.4.
+- Python: frozen dataclasses with `kw_only=True`; code dispatches on the concrete type with
+  `match`, not scattered `isinstance` checks.
+- Storage: class-table inheritance. `transactions` holds the base columns plus a `type`
+  discriminator; `cash_transactions` and `trades` hold the type-specific columns, one row per
+  transaction id. Cash-flow queries read `transactions` only.
+- Migration from v0.1: existing rows become CashTransactions (kind inferred or OTHER); schema
+  version 2.
+
 ## Storage
 - SQLite through SQLAlchemy Core (no ORM). All tables are `Table` objects on one `MetaData` in
   `adapters/sqlite_schema.py`; queries are composed with `select().where()`, never built as strings.
@@ -222,6 +257,10 @@ deduplicate → match transfers (v0.4) → categorize by rules (v0.4) → match 
   source: end-of-day positions from an XML activity report
 - v0.2 bank and card sources from CSV exports: transactions, balances, deduplication; sanitizer tool
 - v0.3 local web UI: positions, net worth, transactions
-- v0.4 transfer matching, rule-based categories, FX rates from downloaded files, multi-currency reports
+- v0.4 transfer matching, rule-based categories, FX rates from downloaded files, multi-currency
+  reports; transaction types Trade and CashTransaction (see "Planned model changes") with the
+  broker's trade and cash-activity sections (dividends, withholding tax, deposits, fees) in a new
+  blueprint version; investment views: trade history, realized gains, dividends, fees, performance
+  net of deposits
 - v0.5 receipts from a synced folder, house-expense views, further sources
 - Later, optional: automated downloaders that only drop files into the inbox
