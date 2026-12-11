@@ -44,13 +44,13 @@ blueprints = ["example-broker-xml"]
 alias = "Broker A"
 owner = "ann"
 currency = "USD"
-match = "567"
+match = "234"
 
 [[example-broker.accounts]]
 alias = "Broker B"
 owner = "ann"
 currency = "CHF"
-match = "321"
+match = "654"
 """
 
 HEADER = "Date;Text;Debit;Credit;Balance;Reference;Value date;Account\n"
