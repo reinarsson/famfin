@@ -1,9 +1,3 @@
-"""Pydantic model for a versioned export blueprint (format: docs/blueprints.md).
-
-Every model forbids unknown keys and hides input values in validation errors, so a message
-never echoes data from a file.
-"""
-
 from __future__ import annotations
 
 import codecs
@@ -68,8 +62,6 @@ def _check_path(value: str | None) -> str | None:
 
 
 class BlueprintMeta(BaseModel):
-    """Identity and metadata section (``[blueprint]``) of a blueprint TOML file."""
-
     model_config = _STRICT
 
     id: str
@@ -96,8 +88,6 @@ class BlueprintMeta(BaseModel):
 
 
 class Detect(BaseModel):
-    """How to recognise a file (``[detect]``)."""
-
     model_config = _STRICT
 
     filename_glob: str = "*"
@@ -125,8 +115,6 @@ class Detect(BaseModel):
 
 
 class Condition(BaseModel):
-    """A row or record test: one locator and one of ``equals`` / ``is_empty``."""
-
     model_config = _STRICT
 
     column: str | None = None
@@ -151,8 +139,6 @@ class Condition(BaseModel):
 
 
 class Read(BaseModel):
-    """Delimited-file reading options (``[read]``)."""
-
     model_config = _STRICT
 
     delimiter: str = ","
@@ -193,8 +179,6 @@ class Read(BaseModel):
 
 
 class FieldMapping(BaseModel):
-    """Maps one canonical field to the file: exactly one source kind."""
-
     model_config = _STRICT
 
     column: str | None = None
@@ -231,7 +215,6 @@ class FieldMapping(BaseModel):
 
     @property
     def source_kind(self) -> str:
-        """Which source this mapping uses: column, attribute, path, value or debit_credit."""
         if self.column is not None:
             return "column"
         if self.attribute is not None:
@@ -244,8 +227,6 @@ class FieldMapping(BaseModel):
 
 
 class Account(BaseModel):
-    """How to find the account (``[account]``)."""
-
     model_config = _STRICT
 
     column: str | None = None
@@ -268,8 +249,6 @@ class Account(BaseModel):
 
 
 class Section(BaseModel):
-    """One record-type section: ``[transactions]``, ``[balances]`` or ``[positions]``."""
-
     model_config = _STRICT
 
     fields: dict[str, FieldMapping]
@@ -286,8 +265,6 @@ class Section(BaseModel):
 
 
 class Validate(BaseModel):
-    """Checks that make silent misreads loud (``[validate]``)."""
-
     model_config = _STRICT
 
     min_rows: Annotated[int, Field(ge=0)] = 0
@@ -297,8 +274,6 @@ class Validate(BaseModel):
 
 
 class Blueprint(BaseModel):
-    """Versioned blueprint describing how to read one export format."""
-
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, populate_by_name=True)
 
     blueprint: BlueprintMeta
@@ -312,36 +287,29 @@ class Blueprint(BaseModel):
 
     @property
     def id(self) -> str:
-        """Blueprint format id."""
         return self.blueprint.id
 
     @property
     def version(self) -> int:
-        """Blueprint version number."""
         return self.blueprint.version
 
     @property
     def kind(self) -> str:
-        """File kind: 'delimited' or 'xml'."""
         return self.blueprint.kind
 
     @property
     def status(self) -> str:
-        """Approval status: 'draft' or 'approved'."""
         return self.blueprint.status
 
     @property
     def read_options(self) -> Read:
-        """The ``[read]`` section, or its defaults when absent."""
         return self.read or Read()
 
     def section(self, record_type: RecordType) -> Section | None:
-        """Return the section for *record_type* ('transactions', 'balances', 'positions')."""
         found: Section | None = getattr(self, record_type)
         return found
 
     def sections(self) -> list[tuple[RecordType, Section]]:
-        """Return the sections present, in ``produces`` order."""
         out: list[tuple[RecordType, Section]] = []
         for name in self.blueprint.produces:
             sec = self.section(name)

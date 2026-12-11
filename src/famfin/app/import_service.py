@@ -1,5 +1,3 @@
-"""ImportService: orchestrates the full import pipeline for one file."""
-
 from __future__ import annotations
 
 import uuid
@@ -31,37 +29,17 @@ Status = Literal["imported", "already_imported", "failed"]
 
 @dataclass(frozen=True)
 class ImportOutcome:
-    """Result of importing one file.
-
-    Args:
-        file_name: The file name with digit runs masked (safe to print).
-        status: ``imported``, ``already_imported`` or ``failed``.
-        batch: The saved batch for ``imported``; None otherwise.
-        reason: One-line explanation for ``already_imported`` and ``failed``, or a warning for
-            an ``imported`` file that could not be archived; never values.
-    """
-
     file_name: str
     status: Status
     batch: ImportBatch | None = None
     reason: str = ""
 
 
-class _ImportFailure(Exception):
-    """A file that cannot be imported; the message is a safe one-line reason."""
+# Reasons never carry cell values or raw identifiers; see docs/SPEC.md S5.
+class _ImportFailure(Exception): ...
 
 
 class ImportService:
-    """Orchestrates detect → parse → validate → save → archive for one file.
-
-    Args:
-        file_store: Inbox and archive operations.
-        blueprint_store: Blueprint detection and loading.
-        parsers: Available parsers, keyed by blueprint kind.
-        ledger: Persistence for domain records.
-        resolver: Account identifier resolution.
-    """
-
     def __init__(
         self,
         file_store: FileStore,
@@ -70,15 +48,6 @@ class ImportService:
         ledger: LedgerRepository,
         resolver: AccountResolver,
     ) -> None:
-        """Wire up the import pipeline.
-
-        Args:
-            file_store: Inbox and archive operations.
-            blueprint_store: Blueprint detection and loading.
-            parsers: Available parsers, keyed by blueprint kind.
-            ledger: Persistence for domain records.
-            resolver: Account identifier resolution.
-        """
         self._files = file_store
         self._blueprints = blueprint_store
         self._registry = ParserRegistry(parsers)
@@ -87,21 +56,6 @@ class ImportService:
         self._dedup = Deduplicator()
 
     def import_file(self, path: Path, force_blueprint: str | None = None) -> ImportOutcome:
-        """Import one file; a failure leaves it where it is.
-
-        Steps: hash, detect (or use the forced ``id@version``), skip when already imported,
-        parse and validate, resolve accounts, fingerprint, save in one transaction, archive.
-        An already-imported file is reported and left untouched (not moved or deleted). A file
-        saved but not movable to the archive is still ``imported``, with a warning.
-
-        Args:
-            path: Path to the file to import.
-            force_blueprint: Optional ``id@version`` string to override detection.
-
-        Returns:
-            The outcome; it never raises for an unimportable file, it reports ``failed`` (an
-            unexpected error is reported by its type name only).
-        """
         shown = mask_file_name(path.name)
         try:
             return self._import(path, shown, force_blueprint)
@@ -115,11 +69,6 @@ class ImportService:
             return ImportOutcome(shown, "failed", reason=f"unexpected error ({type(exc).__name__})")
 
     def import_inbox(self, force_blueprint: str | None = None) -> list[ImportOutcome]:
-        """Import every file in the inbox and return one outcome per file, in order.
-
-        Args:
-            force_blueprint: Optional ``id@version`` applied to every file.
-        """
         return [self.import_file(path, force_blueprint) for path in self._files.list_inbox()]
 
     def _blueprint(self, path: Path, force: str | None) -> Blueprint:
@@ -214,11 +163,6 @@ class ImportService:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
     ) -> tuple[ImportBatch, list[Transaction]]:
-        """Fingerprint the transactions and build the pending batch record.
-
-        The counts and warnings are provisional: the ledger corrects the transaction count and
-        reports skipped duplicates once it has inserted the rows.
-        """
         pending = ImportBatch(
             id=batch_id,
             file_sha256=sha,
@@ -235,10 +179,10 @@ class ImportService:
         }
         return replace(pending, counts=counts, warnings=tuple(parse_warnings)), stamped
 
+    # The batch is already committed, so a move failure only warns; see docs/SPEC.md "Import flow".
     def _archive(
         self, path: Path, shown: str, batch: ImportBatch, source_id: str, year: int
     ) -> ImportOutcome:
-        """Archive a saved file; a failure is a warning because the batch is already committed."""
         try:
             self._files.archive(path, source_id, year)
         except OSError:
@@ -252,7 +196,6 @@ class ImportService:
 
 
 def _with_saved_counts(batch: ImportBatch, saved: SaveResult) -> ImportBatch:
-    """Return *batch* as the ledger stored it: inserted count and skipped-duplicate warning."""
     warnings = batch.warnings
     if saved.transactions_skipped:
         warnings = (*warnings, skipped_warning(saved.transactions_skipped))
@@ -260,14 +203,10 @@ def _with_saved_counts(batch: ImportBatch, saved: SaveResult) -> ImportBatch:
     return replace(batch, counts=counts, warnings=warnings)
 
 
+# Lots are never merged and reasons omit amounts; see docs/SPEC.md "Import flow".
 def _reject_duplicate_snapshots(
     balances: list[BalanceSnapshot], positions: list[PositionSnapshot]
 ) -> None:
-    """Fail on rows that share a snapshot key; lots are never merged.
-
-    Raises:
-        _ImportFailure: Naming the record type, date and symbol or currency (no amounts).
-    """
     seen_positions: set[tuple[str, date, str, str, str | None]] = set()
     for p in positions:
         pos_key = (
@@ -300,6 +239,5 @@ def _record_year(
     positions: list[PositionSnapshot],
     batch: ImportBatch,
 ) -> int:
-    """Year of the latest record date in the file, or of the import when it has none."""
     dates = [*booking_dates, *(b.as_of for b in balances), *(p.as_of for p in positions)]
     return max(dates).year if dates else batch.imported_at.year

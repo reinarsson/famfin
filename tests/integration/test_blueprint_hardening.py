@@ -1,5 +1,3 @@
-"""Review-gate hardening: reasons without file names, read/path validation, footers, warnings."""
-
 from pathlib import Path
 
 import bp_samples

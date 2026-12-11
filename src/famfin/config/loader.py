@@ -1,5 +1,3 @@
-"""TOML config loader: famfin.toml and category files."""
-
 from __future__ import annotations
 
 import re
@@ -35,8 +33,8 @@ _KIND_BY_CATEGORY: dict[SourceCategory, str] = {
 }
 
 
-class ConfigError(ValueError):
-    """Invalid configuration. The message names file, section and field, never values."""
+# Messages name file, section and field, never values. See docs/SPEC.md S5.
+class ConfigError(ValueError): ...
 
 
 class _Household(BaseModel):
@@ -79,7 +77,6 @@ def _slug(text: str) -> str:
 
 
 def _format_errors(file: str, section: str, exc: ValidationError, prefix: tuple[Any, ...]) -> str:
-    """Format pydantic errors as ``file: [section] field: message`` (no input values)."""
     lines = []
     for err in exc.errors(include_input=False, include_url=False, include_context=False):
         loc = prefix + tuple(err["loc"])
@@ -97,22 +94,7 @@ def _read_toml(path: Path) -> dict[str, Any]:
 
 
 class FamfinConfig:
-    """Parsed famfin configuration loaded from the home's config/ directory.
-
-    Args:
-        home: Root famfin home directory.
-    """
-
     def __init__(self, home: Path) -> None:
-        """Load configuration from ``<home>/config/``.
-
-        Args:
-            home: Root famfin home directory containing config/.
-
-        Raises:
-            FileNotFoundError: If famfin.toml is missing.
-            ConfigError: If the config is invalid (a ValueError naming file, section, field).
-        """
         config_dir = home / "config"
         main_path = config_dir / "famfin.toml"
         if not main_path.is_file():
@@ -208,41 +190,26 @@ class FamfinConfig:
 
     @property
     def base_currency(self) -> str:
-        """ISO 4217 base currency for reporting."""
         return self._base_currency
 
     @property
     def members(self) -> tuple[str, ...]:
-        """Household member ids."""
         return self._members
 
     @property
     def blueprint_dirs(self) -> list[Path]:
-        """Additional directories to search for blueprints (absolute)."""
         return list(self._blueprint_dirs)
 
     @property
     def sources(self) -> list[Source]:
-        """All configured sources across category files."""
         return list(self._sources)
 
     @property
     def accounts(self) -> list[Account]:
-        """All configured accounts across sources."""
         return [a for accounts in self._accounts.values() for a in accounts]
 
     def accounts_for_source(self, source_id: str) -> list[Account]:
-        """Return accounts configured for *source_id*.
-
-        Args:
-            source_id: Source identifier to look up.
-        """
         return list(self._accounts.get(source_id, []))
 
     def match_suffix(self, account_id: str) -> str | None:
-        """Return the configured identifier suffix of an account, or None if unknown.
-
-        Args:
-            account_id: Account id (``<source_id>-<alias slug>``).
-        """
         return self._match.get(account_id)

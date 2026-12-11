@@ -1,5 +1,3 @@
-"""Docs examples parsed end to end into canonical rows (expected values derived by hand)."""
-
 import json
 from pathlib import Path
 

@@ -1,5 +1,3 @@
-"""famfin CLI: entry point for all v0.1 commands."""
-
 from __future__ import annotations
 
 from pathlib import Path

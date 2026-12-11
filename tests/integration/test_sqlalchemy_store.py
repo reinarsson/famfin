@@ -1,5 +1,3 @@
-"""SQLAlchemy Core ledger: filters, dedup counts, DecimalText, schema compatibility."""
-
 from __future__ import annotations
 
 import sqlite3

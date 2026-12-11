@@ -1,5 +1,3 @@
-"""Delimited-file interpreter (CSV, TSV): applies a blueprint to a delimited export."""
-
 from __future__ import annotations
 
 import csv
@@ -23,15 +21,6 @@ from famfin.ports import ParseResult
 
 
 def read_rows(path: Path, blueprint: Blueprint) -> list[list[str]]:
-    """Decode *path* with the blueprint's encoding and split it into CSV rows.
-
-    Args:
-        path: File to read.
-        blueprint: Blueprint with ``[detect] encoding`` and ``[read]`` options.
-
-    Raises:
-        ValueError: If the file cannot be decoded; the message has no file content.
-    """
     opts = blueprint.read_options
     try:
         text = path.read_bytes().decode(blueprint.detect.encoding)
@@ -54,27 +43,10 @@ def read_rows(path: Path, blueprint: Blueprint) -> list[list[str]]:
 
 
 class DelimitedParser:
-    """Parses delimited export files according to a blueprint."""
-
     def can_parse(self, blueprint: Blueprint) -> bool:
-        """Return True for blueprints with kind='delimited'.
-
-        Args:
-            blueprint: Blueprint to check.
-        """
         return blueprint.kind == "delimited"
 
     def parse(self, path: Path, blueprint: Blueprint) -> ParseResult:
-        """Parse *path* as a delimited file using *blueprint*.
-
-        Args:
-            path: Path to the delimited file.
-            blueprint: Blueprint describing the format.
-
-        Raises:
-            ValueError: If the file fails validation rules. Messages name the blueprint,
-                section, row number and field, never a cell value.
-        """
         label = f"{blueprint.id}@{blueprint.version}"
         opts = blueprint.read_options
         rows = read_rows(path, blueprint)

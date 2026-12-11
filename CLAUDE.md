@@ -1,5 +1,3 @@
-@~/.claude/templates/engineering-base.md
-@~/.claude/templates/python-standards.md
 @docs/SPEC.md
 @private/docs/README.md
 
@@ -61,7 +59,7 @@ Delegation policy is in engineering-base.md. famfin specifics:
 ## Pre-PR checklist (standards-checker verifies)
 
 - ruff, mypy, pytest and coverage green; gitleaks clean; no path under private/ in the branch.
-- Tests added or updated for every change; docstrings current.
+- Tests added or updated for every change; why-comments current.
 - No real identifiers, no float money, no new unapproved dependency, no AI or network call in import.
 - docs/SPEC.md or docs/blueprints.md updated if behaviour changed. Conventional Commits; branch
   `feat/`, `fix/`, `chore/` or `refactor/`.

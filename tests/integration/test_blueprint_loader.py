@@ -1,5 +1,3 @@
-"""Blueprint model validation, loader errors and detection."""
-
 from pathlib import Path
 
 import bp_samples

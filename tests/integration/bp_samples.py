@@ -1,5 +1,3 @@
-"""Fictional blueprints (the docs/blueprints.md examples) and inputs for blueprint tests."""
-
 from pathlib import Path
 
 BANK_TOML = """
@@ -139,7 +137,6 @@ BROKER_XML = (
 
 
 def write(directory: Path, name: str, text: str, encoding: str = "utf-8") -> Path:
-    """Write *text* to directory/name with *encoding* and return the path."""
     path = directory / name
     path.write_bytes(text.encode(encoding))
     return path

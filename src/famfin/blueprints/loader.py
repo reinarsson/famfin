@@ -1,5 +1,3 @@
-"""Blueprint TOML loader: discovers and loads blueprints from configured directories."""
-
 from __future__ import annotations
 
 import csv
@@ -20,19 +18,12 @@ _NAME = re.compile(r"^(?P<id>[a-z0-9]+(?:-[a-z0-9]+)*)@(?P<version>[1-9][0-9]*)\
 
 
 class BlueprintLoadError(ValueError):
-    """One or more blueprint files are invalid; ``errors`` holds one line per problem."""
-
     def __init__(self, errors: list[str]) -> None:
-        """Create the error from message lines (each already ``<file>: ...``)."""
         super().__init__("\n".join(errors))
         self.errors = errors
 
 
 def format_validation_error(file_name: str, exc: ValidationError) -> list[str]:
-    """Format a pydantic error as ``<file>: [section] field: message`` lines.
-
-    Only the location and message are used, never the input value.
-    """
     lines: list[str] = []
     for err in exc.errors(include_input=False, include_url=False, include_context=False):
         loc = [str(part) for part in err["loc"]]
@@ -46,14 +37,6 @@ def format_validation_error(file_name: str, exc: ValidationError) -> list[str]:
 
 
 def load_blueprint_file(path: Path) -> tuple[Blueprint | None, list[str]]:
-    """Load and validate one blueprint file.
-
-    Args:
-        path: ``<id>@<version>.toml``.
-
-    Returns:
-        ``(blueprint, [])`` on success, otherwise ``(None, error lines)``.
-    """
     name = path.name
     match = _NAME.match(name)
     if match is None:
@@ -74,22 +57,9 @@ def load_blueprint_file(path: Path) -> tuple[Blueprint | None, list[str]]:
 
 
 class BlueprintLoader:
-    """Loads Blueprint objects from TOML files in configured directories."""
-
     def __init__(
         self, dirs: list[Path], *, include_builtin: bool = True, strict: bool = True
     ) -> None:
-        """Initialise the loader with a list of directories to search.
-
-        Args:
-            dirs: Directories to scan for ``<id>@<version>.toml`` files; missing ones are skipped.
-            include_builtin: Also scan the built-in blueprint directory.
-            strict: Raise BlueprintLoadError when any file is invalid. When False, invalid files
-                are skipped and listed in ``errors``.
-
-        Raises:
-            BlueprintLoadError: In strict mode, if a file is invalid or an (id, version) repeats.
-        """
         self.errors: list[str] = []
         self._blueprints: dict[tuple[str, int], Blueprint] = {}
         self._paths: dict[tuple[str, int], Path] = {}
@@ -123,65 +93,28 @@ class BlueprintLoader:
         self._paths[key] = path
 
     def list_blueprints(self) -> list[tuple[str, int]]:
-        """Return (blueprint_id, version) pairs for all discovered blueprints, sorted."""
         return sorted(self._blueprints)
 
     def load(self, blueprint_id: str, version: int) -> Blueprint:
-        """Load a specific blueprint by id and version.
-
-        Args:
-            blueprint_id: The format id.
-            version: The blueprint version.
-
-        Raises:
-            KeyError: If the blueprint is not found.
-        """
         try:
             return self._blueprints[(blueprint_id, version)]
         except KeyError:
             raise KeyError(f"blueprint {blueprint_id}@{version} not found") from None
 
     def path_of(self, blueprint_id: str, version: int) -> Path:
-        """Return the file a blueprint was loaded from.
-
-        Raises:
-            KeyError: If the blueprint is not found.
-        """
         self.load(blueprint_id, version)
         return self._paths[(blueprint_id, version)]
 
     def newest(self, blueprint_id: str) -> Blueprint:
-        """Return the highest version of *blueprint_id*.
-
-        Raises:
-            KeyError: If no version of the id exists.
-        """
         versions = [v for (i, v) in self._blueprints if i == blueprint_id]
         if not versions:
             raise KeyError(f"blueprint {blueprint_id} not found")
         return self._blueprints[(blueprint_id, max(versions))]
 
     def detect(self, path: Path) -> Blueprint | None:
-        """Return the newest matching blueprint for *path*, or None.
-
-        Args:
-            path: File to match against blueprint detection rules.
-        """
         return self.detect_with_reason(path)[0]
 
     def detect_with_reason(self, path: Path) -> tuple[Blueprint | None, str]:
-        """Detect the blueprint for *path* and explain a failure.
-
-        The newest version of each id is tried first; older versions only if the newer one does
-        not match. If two different ids match the file, it is ambiguous and nothing is returned.
-
-        Args:
-            path: File to match against blueprint detection rules.
-
-        Returns:
-            ``(blueprint, "")`` on a match, otherwise ``(None, reason)``. Reasons never contain
-            file content.
-        """
         by_id: dict[str, list[Blueprint]] = defaultdict(list)
         for (bp_id, _), blueprint in self._blueprints.items():
             by_id[bp_id].append(blueprint)
@@ -206,7 +139,6 @@ class BlueprintLoader:
 
 
 def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
-    """Return why *blueprint* does not match *path*, or None when it matches."""
     det = blueprint.detect
     if not fnmatchcase(path.name.lower(), det.filename_glob.lower()):
         return "file name does not match the glob"

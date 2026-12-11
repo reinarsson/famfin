@@ -1,5 +1,3 @@
-"""CLI command bodies for importing, showing positions and approving blueprints."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -44,14 +42,6 @@ def _describe(outcome: ImportOutcome) -> str:
 
 
 def run_import(file: Path | None, blueprint: str | None) -> None:
-    """Import one file, or every file in the inbox, and print a per-file summary.
-
-    Exits with code 1 when any file failed.
-
-    Args:
-        file: A file to import; the whole inbox when None.
-        blueprint: Optional ``id@version`` to force.
-    """
     with cli_errors():
         home = open_home()
         config = home.config()
@@ -78,12 +68,6 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
 
 
 def show_positions(date_text: str | None, account: str | None) -> None:
-    """Print the stored positions as a table.
-
-    Args:
-        date_text: ``YYYY-MM-DD`` or None for the latest snapshot per account.
-        account: Account alias filter.
-    """
     with cli_errors():
         as_of: date | None = None
         if date_text is not None:
@@ -117,16 +101,6 @@ def approve_blueprint(
     fixtures: Path | None,
     dir_: DirOption,
 ) -> None:
-    """Approve a blueprint: write ``expected.json`` from its sample and flip its status.
-
-    Refuses when the blueprint is already approved or ``expected.json`` exists. The status is
-    changed by a textual edit of the ``status = "draft"`` line.
-
-    Args:
-        blueprint_id: Blueprint id (newest version) or ``id@version``.
-        fixtures: Fixtures root override.
-        dir_: Extra blueprint directories.
-    """
     with cli_errors():
         loader = load_blueprints(dir_)
         bp = resolve_blueprint(loader, blueprint_id)

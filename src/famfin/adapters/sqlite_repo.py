@@ -1,5 +1,3 @@
-"""SQLite LedgerRepository adapter on SQLAlchemy Core."""
-
 from __future__ import annotations
 
 import json
@@ -54,7 +52,6 @@ def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None
 
 
 def _on_connect(dbapi_connection: Any, _record: Any) -> None:
-    """Take transaction control from pysqlite and enforce foreign keys."""
     dbapi_connection.isolation_level = None
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys = ON")
@@ -62,29 +59,11 @@ def _on_connect(dbapi_connection: Any, _record: Any) -> None:
 
 
 def _on_begin(conn: Connection) -> None:
-    """Emit an explicit BEGIN so every SQLAlchemy transaction is a real SQLite transaction."""
     conn.exec_driver_sql("BEGIN")
 
 
 class SqliteLedgerRepository:
-    """LedgerRepository backed by a SQLite database in the famfin home.
-
-    Amounts are stored as exact TEXT through ``DecimalText``, never as floats.
-
-    Args:
-        db_path: Path to the SQLite database file.
-    """
-
     def __init__(self, db_path: Path) -> None:
-        """Open (or create) the SQLite database at *db_path* and ensure the schema.
-
-        Args:
-            db_path: Path to the ``famfin.db`` file.
-
-        Raises:
-            RuntimeError: If the database has a newer schema version than supported.
-            LedgerError: If SQLite is too old, or on a database error while opening.
-        """
         if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
             needed = ".".join(map(str, MIN_SQLITE_VERSION[:2]))
             raise LedgerError(
@@ -111,7 +90,6 @@ class SqliteLedgerRepository:
             raise LedgerError("database error while opening the ledger") from None
 
     def close(self) -> None:
-        """Dispose the engine and release the database file."""
         self._engine.dispose()
 
     def save_batch(
@@ -122,28 +100,6 @@ class SqliteLedgerRepository:
         positions: list[PositionSnapshot],
         accounts: list[Account],
     ) -> SaveResult:
-        """Persist a complete import batch atomically (all or nothing).
-
-        The batch row is written first, then the records; afterwards the row's counts are
-        updated to the transactions actually inserted, and a skipped-duplicates warning is
-        appended when the database ignored rows by fingerprint. Each (account, as_of) snapshot
-        present in the batch replaces the stored one.
-
-        Args:
-            batch: The import batch record.
-            transactions: Transaction rows to insert (rows whose fingerprint is stored are
-                skipped by ``ON CONFLICT (fingerprint) DO NOTHING``).
-            balances: Balance snapshots replacing the stored (account_id, as_of) snapshots.
-            positions: Position snapshots replacing the stored (account_id, as_of) snapshots.
-            accounts: Accounts referenced in this batch (upserted by id).
-
-        Returns:
-            The transaction counts inserted and skipped, as counted by the database.
-
-        Raises:
-            ValueError: If ``batch.imported_at`` is not timezone-aware.
-            LedgerError: On any database error (nothing is written).
-        """
         if batch.imported_at.tzinfo is None:
             raise ValueError("batch.imported_at must be timezone-aware")
         try:
@@ -257,7 +213,7 @@ class SqliteLedgerRepository:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
     ) -> None:
-        # A newer import replaces the whole snapshot of each (account, as_of) it contains.
+        # Last writer wins per (account, as_of); see docs/SPEC.md "Identity rules".
         bal, pos = schema.balances.c, schema.positions.c
         for account_id, as_of in {(b.account_id, b.as_of.isoformat()) for b in balances}:
             conn.execute(
@@ -311,16 +267,6 @@ class SqliteLedgerRepository:
             )
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool:
-        """Return True if this exact (file, blueprint, version) has been imported.
-
-        Args:
-            file_sha256: SHA-256 hex digest of the file.
-            blueprint_id: Blueprint format id.
-            blueprint_version: Blueprint version number.
-
-        Raises:
-            LedgerError: On a database error.
-        """
         stmt = (
             select(schema.batches.c.id)
             .where(
@@ -337,11 +283,6 @@ class SqliteLedgerRepository:
             raise LedgerError("database error while reading batches") from None
 
     def list_batches(self) -> list[ImportBatch]:
-        """Return all import batches, newest first.
-
-        Raises:
-            LedgerError: On a database error.
-        """
         b = schema.batches.c
         stmt = select(schema.batches).order_by(b.imported_at.desc(), literal_column("rowid").desc())
         try:
@@ -364,11 +305,6 @@ class SqliteLedgerRepository:
         ]
 
     def accounts(self) -> list[Account]:
-        """Return all stored accounts, ordered by id.
-
-        Raises:
-            LedgerError: On a database error.
-        """
         a = schema.accounts.c
         try:
             with self._engine.connect() as conn:
@@ -392,16 +328,6 @@ class SqliteLedgerRepository:
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[PositionSnapshot]:
-        """Return position snapshots, optionally filtered.
-
-        Args:
-            as_of: Per account, the latest snapshot on or before this date. If None, the
-                latest snapshot per account.
-            account_id: Restrict to this account id (all if None).
-
-        Raises:
-            LedgerError: On a database error.
-        """
         p = schema.positions.c
         newest = schema.positions.alias("newest")
         latest = select(func.max(newest.c.as_of)).where(newest.c.account_id == p.account_id)

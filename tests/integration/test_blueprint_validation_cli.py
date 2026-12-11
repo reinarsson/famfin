@@ -1,5 +1,3 @@
-"""Validation rules, canonical output and the blueprint CLI commands."""
-
 import json
 import shutil
 from pathlib import Path

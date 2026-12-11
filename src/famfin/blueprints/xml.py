@@ -1,5 +1,3 @@
-"""XML interpreter: applies a blueprint to an XML export using defusedxml."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,12 +19,8 @@ from famfin.blueprints.validation import validate_result
 from famfin.ports import ParseResult
 
 
+# defusedxml only: no DTDs or entities. See docs/SPEC.md S6.
 def parse_xml_text(text: str) -> Element:
-    """Parse XML text safely (no DTDs or entities).
-
-    Raises:
-        ValueError: If the text is not well-formed or uses forbidden constructs.
-    """
     try:
         root: Element = SafeET.fromstring(text.removeprefix("\ufeff"), forbid_dtd=True)
     except ParseError as exc:
@@ -76,27 +70,10 @@ def _skipped(cond: Condition | None, element: Element) -> bool:
 
 
 class XmlParser:
-    """Parses XML export files according to a blueprint."""
-
     def can_parse(self, blueprint: Blueprint) -> bool:
-        """Return True for blueprints with kind='xml'.
-
-        Args:
-            blueprint: Blueprint to check.
-        """
         return blueprint.kind == "xml"
 
     def parse(self, path: Path, blueprint: Blueprint) -> ParseResult:
-        """Parse *path* as an XML file using *blueprint*.
-
-        Args:
-            path: Path to the XML file.
-            blueprint: Blueprint describing the format.
-
-        Raises:
-            ValueError: If the file fails validation rules. Messages name the blueprint,
-                section, record number and field, never a value.
-        """
         label = f"{blueprint.id}@{blueprint.version}"
         try:
             text = path.read_bytes().decode(blueprint.detect.encoding)

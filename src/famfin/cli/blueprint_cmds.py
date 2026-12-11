@@ -1,5 +1,3 @@
-"""CLI commands for blueprints: list, validate, schema and test."""
-
 from __future__ import annotations
 
 import json
@@ -22,15 +20,6 @@ DirOption = Annotated[
 
 
 def configured_dirs(extra: list[Path] | None) -> tuple[list[Path], list[str]]:
-    """Return blueprint directories (configured, then *extra*) and configuration problems.
-
-    Uses the famfin home and ``FamfinConfig.blueprint_dirs``. A missing home or ``famfin.toml``
-    is not a problem (a note is printed and only built-ins plus *extra* are used); an invalid
-    config, a home inside a git tree, or a configured directory that does not exist is.
-
-    Args:
-        extra: Directories given with ``--dir``.
-    """
     dirs: list[Path] = []
     problems: list[str] = []
     try:
@@ -52,7 +41,6 @@ def configured_dirs(extra: list[Path] | None) -> tuple[list[Path], list[str]]:
 
 
 def load_blueprints(extra: list[Path] | None) -> BlueprintLoader:
-    """Load blueprints from the configured and *extra* directories, reporting problems."""
     dirs, problems = configured_dirs(extra)
     for line in problems:
         typer.echo(f"warning: {line}", err=True)
@@ -63,7 +51,6 @@ def load_blueprints(extra: list[Path] | None) -> BlueprintLoader:
 
 
 def resolve_blueprint(loader: BlueprintLoader, ref: str) -> Blueprint:
-    """Resolve ``id`` (newest version) or ``id@n``."""
     try:
         if "@" in ref:
             bp_id, _, ver = ref.partition("@")
@@ -75,13 +62,6 @@ def resolve_blueprint(loader: BlueprintLoader, ref: str) -> Blueprint:
 
 
 def sample_for(loader: BlueprintLoader, bp: Blueprint, fixtures: Path | None) -> Path:
-    """Return the fixture sample of *bp*: ``<fixtures>/<id>/<version>/sample.*``.
-
-    The fixtures root defaults to ``<blueprint dir>/../fixtures``.
-
-    Raises:
-        typer.Exit: With code 1 when no sample, or more than one, exists.
-    """
     root = fixtures or loader.path_of(bp.id, bp.version).parent.parent / "fixtures"
     folder = root / bp.id / str(bp.version)
     samples = sorted(folder.glob("sample.*")) if folder.is_dir() else []
@@ -158,7 +138,6 @@ def blueprints_test(
 
 
 def register(app: typer.Typer) -> None:
-    """Attach the blueprint commands to *app* (the ``blueprints`` sub-app)."""
     app.command(name="list")(blueprints_list)
     app.command(name="validate")(blueprints_validate)
     app.command(name="schema")(blueprints_schema)
