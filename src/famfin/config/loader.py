@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from famfin.domain.model import DEFAULT_JOINT_SHARE, JOINT_OWNER, Account, Source, SourceCategory
+from famfin.domain.model import JOINT_OWNER, Account, Source, SourceCategory, joint_share
 
 _STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True)
 _CURRENCY = r"^[A-Z]{3}$"
@@ -202,7 +202,7 @@ class FamfinConfig:
     def _share(acc: _AccountToml) -> Decimal | None:
         if acc.owner != JOINT_OWNER:
             return None
-        return DEFAULT_JOINT_SHARE if acc.share is None else acc.share
+        return joint_share(acc.share)
 
     @staticmethod
     def _category(

@@ -166,7 +166,7 @@ def test_net_worth_member_view_lists_only_own_accounts_as_not_included(
 def test_net_worth_member_view_flags_stale_only_for_accounts_in_view(
     reports: ReportService,
 ) -> None:
-    # Ann's bank is stale on the first date's later days; Bob has no data before LATEST.
+    # Every account's latest snapshot is LATEST, so all are stale once the shown date is 13 days on.
     assert reports.net_worth(TODAY).stale_accounts == []
     stale = reports.net_worth(date(2025, 4, 10))
     assert stale.stale_accounts == [
@@ -297,12 +297,13 @@ def test_cash_page_member_view_labels_joint_rows_with_share(client: TestClient) 
 
 
 @pytest.mark.parametrize("path", ["/", "/investments", "/cash", "/api/v1/net-worth/series"])
+@pytest.mark.parametrize("name", ["zed<b>", "joint"])
 def test_member_selector_unknown_member_returns_404_without_echo(
-    client: TestClient, path: str
+    client: TestClient, path: str, name: str
 ) -> None:
-    response = client.get(path, params={"member": "zed<b>"})
+    response = client.get(path, params={"member": name})
     assert response.status_code == 404
-    assert "zed" not in response.text
+    assert name not in response.text
     assert response.json() == {"detail": "unknown household member"}
 
 
@@ -417,3 +418,80 @@ def test_config_share_out_of_range_or_malformed_is_refused(tmp_path: Path, liter
 def test_config_joint_as_member_name_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"famfin.toml: \[household\] members"):
         load(tmp_path, owner="ann", members='["ann", "joint"]')
+
+
+# Ann has data from the first date; Bob only from the later one. Ann also holds EUR with no rate.
+LATER = date(2025, 3, 20)
+ANN_EUR = Account("bank-ann-eur", "bank", "Ann Euro", "ann", "EUR", "bank")
+
+
+class AprilClock:
+    def today(self) -> date:
+        return date(2025, 4, 5)
+
+
+@pytest.fixture
+def late_start_client(tmp_path: Path) -> Iterator[TestClient]:
+    repo = SqliteLedgerRepository(tmp_path / "late" / "famfin.db")
+    accounts = [ANN_BANK, BOB_BANK, ANN_EUR]
+    repo.save_batch(
+        batch(1, sha="1" * 64),
+        [],
+        [balance(ANN_BANK, FIRST, "500", "CHF")],
+        [],
+        accounts,
+        rates=[],
+    )
+    repo.save_batch(
+        batch(2, sha="2" * 64),
+        [],
+        [
+            balance(ANN_BANK, LATER, "600", "CHF"),
+            balance(BOB_BANK, LATER, "700", "CHF"),
+            balance(ANN_EUR, LATER, "10", "EUR"),
+        ],
+        [],
+        accounts,
+        rates=[],
+    )
+    clock = AprilClock()
+    service = ReportService(repo, LedgerFxRates(repo), "CHF", clock, accounts)
+    app = create_app(service, clock, "CHF", members=MEMBERS, port=PORT)
+    with TestClient(app, base_url=LOCAL) as test_client:
+        yield test_client
+    repo.close()
+
+
+def series(client: TestClient, member: str, selected: str) -> list[tuple[str, Decimal, bool]]:
+    params = {"range": selected, "member": member}
+    body = client.get("/api/v1/net-worth/series", params=params).json()
+    return [(p["date"], Decimal(p["total"]), p["range_start"]) for p in body["points"]]
+
+
+def test_net_worth_series_member_starting_later_has_no_leading_zero_points(
+    late_start_client: TestClient,
+) -> None:
+    assert series(late_start_client, "bob", "All") == [("2025-03-20", dec("700"), False)]
+    assert series(late_start_client, "ann", "All") == [
+        ("2025-03-01", dec("500"), False),
+        ("2025-03-20", dec("600"), False),
+    ]
+
+
+def test_series_endpoint_range_anchor_follows_the_members_own_data(
+    late_start_client: TestClient,
+) -> None:
+    # The 1M range starts 2025-03-05: Ann has data before it (anchor), Bob does not (no anchor).
+    assert series(late_start_client, "ann", "1M") == [
+        ("2025-03-05", dec("500"), True),
+        ("2025-03-20", dec("600"), False),
+    ]
+    assert series(late_start_client, "bob", "1M") == [("2025-03-20", dec("700"), False)]
+
+
+def test_net_worth_member_view_scopes_fx_warnings_to_the_owners_view(
+    late_start_client: TestClient,
+) -> None:
+    assert "EUR/CHF" in late_start_client.get("/cash", params={"member": "ann"}).text
+    assert "EUR/CHF" not in late_start_client.get("/cash", params={"member": "bob"}).text
+    assert "EUR/CHF" in late_start_client.get("/cash").text

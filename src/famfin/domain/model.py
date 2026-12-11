@@ -48,6 +48,12 @@ JOINT_OWNER = "joint"
 DEFAULT_JOINT_SHARE = Decimal("0.5")
 
 
+# The one place the default is applied: the loader stores the result on Account.share, and reports
+# call it again so a joint account known only to the ledger (share None) also counts at the default.
+def joint_share(share: Decimal | None) -> Decimal:
+    return DEFAULT_JOINT_SHARE if share is None else share
+
+
 # share is configuration, never stored in the ledger: it is None for ledger-loaded accounts and
 # for non-joint accounts. A joint account without a share counts at DEFAULT_JOINT_SHARE.
 @dataclass(frozen=True)

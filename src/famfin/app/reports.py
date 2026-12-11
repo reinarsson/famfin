@@ -17,7 +17,6 @@ from famfin.app.report_models import (
     NetWorthPoint,
 )
 from famfin.domain.model import (
-    DEFAULT_JOINT_SHARE,
     JOINT_OWNER,
     Account,
     AssetClass,
@@ -25,6 +24,7 @@ from famfin.domain.model import (
     PositionSnapshot,
     SnapshotCoverage,
     SnapshotKind,
+    joint_share,
 )
 from famfin.domain.money import Money
 from famfin.ports import Clock, FxRates, LedgerRepository
@@ -106,7 +106,7 @@ class ReportService:
         if account.owner == member:
             return _FULL
         if account.owner == JOINT_OWNER:
-            return DEFAULT_JOINT_SHARE if account.share is None else account.share
+            return joint_share(account.share)
         return None
 
     def _scoped_positions(
@@ -233,11 +233,19 @@ class ReportService:
     ) -> list[SnapshotCoverage]:
         return self._scoped_coverage(self._ledger.get_coverage(day, kind), accounts, member)
 
+    def _has_snapshot_on(self, day: date, accounts: dict[str, Account], member: str) -> bool:
+        coverage = self._scoped_coverage(self._ledger.get_coverage(as_of=day), accounts, member)
+        return any(c.as_of == day for c in coverage)
+
     def net_worth_series(
         self, start: date | None = None, end: date | None = None, member: str | None = None
     ) -> list[NetWorthPoint]:
         points: list[NetWorthPoint] = []
+        accounts = self._account_lookup()
         for day in self._ledger.snapshot_dates(start, end):
+            # A member's series has points only on dates an account in the view has a snapshot.
+            if member is not None and not self._has_snapshot_on(day, accounts, member):
+                continue
             worth = self.net_worth(day, member)
             points.append(NetWorthPoint(as_of=day, total=worth.total, complete=worth.complete))
         return points
