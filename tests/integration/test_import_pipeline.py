@@ -13,13 +13,11 @@ import pytest
 from bp_samples import write
 from typer.testing import CliRunner
 
-from famfin.adapters.clock import SystemClock
 from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
-from famfin.adapters.ledger_fx import LedgerFxRates
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
+from famfin.app.positions import PositionListing
 from famfin.app.registry import ParserRegistry
-from famfin.app.reports import ReportService
 from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
@@ -314,7 +312,7 @@ def test_report_service_alias_lookup(home: Path) -> None:
     write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
     assert run("import")[0] == 0
     ledger = repo(home)
-    reports = ReportService(ledger, LedgerFxRates(ledger), "CHF", SystemClock())
+    reports = PositionListing(ledger)
     assert len(reports.positions(account_alias="Broker A")) == 2
     assert len(reports.positions()) == 3
     with pytest.raises(ValueError, match="no account with alias"):

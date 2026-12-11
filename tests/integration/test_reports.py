@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from ledger_helpers import batch
+from ledger_helpers import ACCOUNT, batch, txn
 
+from famfin.adapters.clock import SystemClock
 from famfin.adapters.ledger_fx import LedgerFxRates
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
+from famfin.app.import_service import _snapshot_coverage
 from famfin.app.report_models import STALE_AFTER_DAYS, HoldingType
-from famfin.app.reports import ReportService
+from famfin.app.reports import UNKNOWN_OWNER, ReportService
 from famfin.domain.model import (
     Account,
     AssetClass,
@@ -20,6 +24,8 @@ from famfin.domain.model import (
     FxRate,
     Instrument,
     PositionSnapshot,
+    SnapshotCoverage,
+    SnapshotKind,
 )
 from famfin.domain.money import Money
 
@@ -357,3 +363,185 @@ def test_get_balances_returns_latest_snapshot_per_account_on_or_before(
 
 def test_latest_import_per_account_empty_ledger_is_empty(ledger: SqliteLedgerRepository) -> None:
     assert ledger.latest_import_per_account() == {}
+
+
+def cover(account: Account, kind: SnapshotKind, day: date, batch_id: str) -> SnapshotCoverage:
+    return SnapshotCoverage(account.id, kind, day, batch_id)
+
+
+def test_net_worth_sold_out_account_counts_only_cash_and_is_not_stale(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    jan = date(2025, 1, 31)
+    save(ledger, positions=[position(BOB, jan, "AAA", "10000", currency="CHF")])
+    cash = replace(balance(BOB, D2, "10000", "CHF"), batch_id="b2")
+    ledger.save_batch(
+        batch(2, sha="2" * 64),
+        [],
+        [cash],
+        [],
+        [BOB],
+        rates=[],
+        coverage=[
+            cover(BOB, SnapshotKind.BALANCES, D2, "b2"),
+            cover(BOB, SnapshotKind.POSITIONS, D2, "b2"),
+        ],
+    )
+    worth = service(ledger).net_worth()
+    assert worth.total == chf("10000")
+    assert worth.by_type[HoldingType.INVESTMENTS] == chf("0")
+    assert worth.stale_accounts == []
+    assert service(ledger).holdings().rows == []
+    assert service(ledger).net_worth(date(2025, 2, 15)).total == chf("10000")
+
+
+def test_net_worth_series_includes_date_where_account_was_sold_out(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    jan = date(2025, 1, 31)
+    save(ledger, positions=[position(BOB, jan, "AAA", "50", currency="CHF")])
+    ledger.save_batch(
+        batch(2, sha="2" * 64),
+        [],
+        [],
+        [],
+        [BOB],
+        rates=[],
+        coverage=[cover(BOB, SnapshotKind.POSITIONS, D2, "b2")],
+    )
+    points = service(ledger).net_worth_series(None, None)
+    assert [(p.as_of, p.total) for p in points] == [(jan, chf("50")), (D2, chf("0"))]
+
+
+def test_save_batch_empty_covered_snapshot_replaces_rows_of_same_date(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(ledger, positions=[position(BOB, D2, "AAA", "50", currency="CHF")])
+    assert len(ledger.get_positions()) == 1
+    ledger.save_batch(
+        batch(2, sha="2" * 64),
+        [],
+        [],
+        [],
+        [BOB],
+        rates=[],
+        coverage=[cover(BOB, SnapshotKind.POSITIONS, D2, "b2")],
+    )
+    assert ledger.get_positions() == []
+
+
+def test_snapshot_coverage_balances_only_file_covers_empty_positions_at_newest_date() -> None:
+    covered = _snapshot_coverage(
+        [balance(BOB, D1, "1", "CHF"), balance(BOB, D2, "1", "CHF")],
+        [],
+        {"balances", "positions"},
+        "b9",
+    )
+    assert covered == [
+        cover(BOB, SnapshotKind.POSITIONS, D2, "b9"),
+        cover(BOB, SnapshotKind.BALANCES, D1, "b9"),
+        cover(BOB, SnapshotKind.BALANCES, D2, "b9"),
+    ]
+
+
+def test_snapshot_coverage_skips_kinds_the_blueprint_does_not_produce() -> None:
+    covered = _snapshot_coverage([balance(BOB, D1, "1", "CHF")], [], {"balances"}, "b9")
+    assert covered == [cover(BOB, SnapshotKind.BALANCES, D1, "b9")]
+
+
+def test_snapshot_coverage_file_without_snapshot_records_covers_nothing() -> None:
+    assert _snapshot_coverage([], [], {"balances", "positions"}, "b9") == []
+
+
+def downgrade(db: Path, *, version: int) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DROP TABLE snapshot_coverage")
+        if version == 1:
+            conn.execute("DROP TABLE fx_rates")
+        conn.execute(f"PRAGMA user_version = {version}")
+        conn.commit()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_open_database_without_coverage_backfills_it_from_snapshot_rows(
+    tmp_path: Path, version: int
+) -> None:
+    db = tmp_path / "data" / "famfin.db"
+    first = SqliteLedgerRepository(db)
+    save(
+        first,
+        balances=[balance(ANN, D1, "5", "CHF")],
+        positions=[position(BOB, D2, "AAA", "7", currency="CHF")],
+    )
+    first.close()
+    downgrade(db, version=version)
+    upgraded = SqliteLedgerRepository(db)
+    try:
+        found = {(c.account_id, c.kind, c.as_of) for c in upgraded.get_coverage()}
+        assert found == {
+            (ANN.id, SnapshotKind.BALANCES, D1),
+            (BOB.id, SnapshotKind.POSITIONS, D2),
+        }
+        assert [p.symbol for p in [x.instrument for x in upgraded.get_positions()]] == ["AAA"]
+    finally:
+        upgraded.close()
+    SqliteLedgerRepository(db).close()  # reopening is idempotent
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_cash_last_import_ignores_reimport_whose_rows_were_all_skipped(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    ledger.save_batch(batch(1, sha="1" * 64), [txn("f1", "b1")], [], [], [ACCOUNT], rates=[])
+    ledger.save_batch(batch(2, sha="2" * 64), [txn("f1", "b2")], [], [], [ACCOUNT], rates=[])
+    assert ledger.latest_import_per_account() == {"demo-main": datetime(2025, 2, 1, 12, tzinfo=UTC)}
+
+
+def test_net_worth_account_first_snapshot_after_date_is_not_included(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(ledger, balances=[balance(ANN, D2, "100", "CHF")])
+    before = service(ledger, [ANN]).net_worth(D1)
+    assert before.not_included == ["Main"] and before.data_as_of is None
+    assert service(ledger, [ANN]).net_worth(D2).not_included == []
+
+
+def test_holdings_cost_without_rate_stays_complete_with_warning_and_no_gain(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    held = replace(
+        position(ANN, D2, "AAA", "50", currency="CHF"),
+        cost_basis=Money(dec("40"), "EUR"),
+    )
+    save(ledger, positions=[held])
+    holdings = service(ledger).holdings()
+    row = holdings.rows[0]
+    assert holdings.complete and holdings.total == chf("50")
+    assert row.gain is None and row.gain_pct is None
+    assert row.cost is not None and row.cost.base is None
+    assert holdings.warnings == ["no FX rate EUR/CHF on or before 2025-03-31; value not included"]
+
+
+class _NoAccountsLedger:
+    def __init__(self, inner: SqliteLedgerRepository) -> None:
+        self._inner = inner
+
+    def accounts(self) -> list[Account]:
+        return []
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
+
+def test_net_worth_unknown_account_owner_is_bucketed_under_unknown_label(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    save(ledger, balances=[balance(ANN, D2, "100", "CHF")])
+    blind = ReportService(_NoAccountsLedger(ledger), LedgerFxRates(ledger), "CHF", FixedClock())  # type: ignore[arg-type]
+    assert blind.net_worth().by_owner == {UNKNOWN_OWNER: chf("100")}
+    assert blind.cash().rows[0].owner == UNKNOWN_OWNER
+
+
+def test_system_clock_today_returns_a_date() -> None:
+    assert isinstance(SystemClock().today(), date)
