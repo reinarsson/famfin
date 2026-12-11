@@ -60,6 +60,14 @@ def _latest_covered(kind: SnapshotKind, account_column: Any, as_of: date | None)
     return latest.scalar_subquery()
 
 
+def _merge_coverage(
+    explicit: list[SnapshotCoverage], from_rows: list[SnapshotCoverage]
+) -> list[SnapshotCoverage]:
+    merged = {(c.account_id, c.kind, c.as_of): c for c in from_rows}
+    merged.update({(c.account_id, c.kind, c.as_of): c for c in explicit})
+    return list(merged.values())
+
+
 def _coverage_of_rows(
     balances: list[BalanceSnapshot], positions: list[PositionSnapshot]
 ) -> list[SnapshotCoverage]:
@@ -158,8 +166,9 @@ class SqliteLedgerRepository:
     ) -> SaveResult:
         if batch.imported_at.tzinfo is None:
             raise ValueError("batch.imported_at must be timezone-aware")
-        # Without explicit coverage a snapshot covers exactly the dates its rows have.
-        covered = _coverage_of_rows(balances, positions) if coverage is None else coverage
+        # Explicit coverage is completed with the dates of the rows, so rows are never unreachable
+        # and old rows of a written date are always replaced.
+        covered = _merge_coverage(coverage or [], _coverage_of_rows(balances, positions))
         try:
             with self._engine.begin() as conn:
                 return self._write_batch(
