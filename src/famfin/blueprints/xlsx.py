@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -135,7 +136,10 @@ class _Sheets:
 
 def _quantize(value: float, decimals: int) -> Decimal:
     try:
-        return Decimal(repr(value)).quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_EVEN)
+        number = Decimal(repr(value))
+        if not number.is_finite():
+            raise FieldError("not a valid number")
+        return number.quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_EVEN)
     except InvalidOperation:
         raise FieldError("not a valid number") from None
 
@@ -315,9 +319,19 @@ class XlsxParser:
         if start is None:
             raise ValueError(f"{label}: [{name}] sheet {section.sheet!r}: header row not found")
         index: dict[str, int] = {}
+        seen = Counter(_text(cell) for cell in rows[start])
         for pos, cell in enumerate(rows[start]):
             index.setdefault(_text(cell), pos)
         mappings = list(section.fields.items())
+        mapped = {m.column for m in section.fields.values() if m.column is not None}
+        if section.skip_where is not None and section.skip_where.column is not None:
+            mapped.add(section.skip_where.column)
+        for header in sorted(mapped):
+            if seen[header] > 1:
+                raise ValueError(
+                    f"{label}: [{name}] sheet {section.sheet!r}: header {header!r} occurs "
+                    "more than once"
+                )
         for field_name, mapping in mappings:
             if mapping.column is not None and mapping.column not in index and not mapping.optional:
                 raise ValueError(
@@ -334,7 +348,9 @@ class XlsxParser:
                 break
             if _skipped(section.skip_where, index, row):
                 continue
-            records.append((offset, f"[{name}] row {offset}", _row_lookup(index, row)))
+            records.append(
+                (offset, f"[{name}] sheet {section.sheet!r} row {offset}", _row_lookup(index, row))
+            )
         return records
 
 

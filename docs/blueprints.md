@@ -26,7 +26,7 @@ repository. The examples below are fictional.
 | `[detect]` | How to recognise the file: `filename_glob`, `encoding`, and for delimited files `header_contains`; for XML `root_element` and optional `required_paths`; for xlsx `required_sheets` |
 | `[read]` | Delimited: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where`. xlsx: `null_values`, `negative_brackets`, `decimals`, `decimal_separator`, `thousands_separator`, `date_format` (see "xlsx workbooks") |
 | `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account; for xlsx `sheet` + `label` (a labelled cell) |
-| `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "TOTAL" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
+| `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "TOTAL" }`), and for balances in delimited files and xlsx tables `take` (`last_row_per_day`, `last_row`; xlsx only `last_row`) |
 | `[validate]` | Checks that make silent misreads loud: `min_rows` (counts transactions, balances and positions; rates are auxiliary and do not count unless the format produces only rates), `required_fields`, `balance_continuity`, `currencies` |
 
 ### Field mappings
@@ -87,11 +87,12 @@ wildcards or prefixes; containers and `required_paths` are relative to the root 
 ### Conditions and `take`
 
 `skip_where` and `skip_rows_where` take a single condition: one of `column`, `attribute`,
-`path`, and one of `equals` or `is_empty`. `skip_rows_where` needs `column`. Trailing empty rows
+`path`, and one of `equals` or `is_empty`. `skip_rows_where` needs `column`. In xlsx tables `skip_where` uses `column` (the header text). Trailing empty rows
 are dropped before `skip_footer_rows` applies.
 
-`take` (delimited balances) assumes chronological file order, oldest first: `last_row_per_day`
-keeps the last row of each account and day, `last_row` the last row of each account.
+`take` (balances in delimited files and xlsx tables) assumes chronological file order, oldest
+first: `last_row_per_day` (delimited only) keeps the last row of each account and day, `last_row`
+the last row of each account.
 `balance_continuity = true` requires `take` on `[balances]` (and both transactions and balances).
 
 ### xlsx workbooks
@@ -116,7 +117,12 @@ error. Text cells equal to a `null_values` entry are empty for every field; text
 `decimal_separator` (`.`) and `thousands_separator` (`,`), and with `negative_brackets = true`
 `(12.50)` is `-12.50`. Date cells are used as dates (time dropped); text dates use the field's
 `date_format`, else `[read] date_format`. Text fields take text cells and, for number cells,
-their digits. Detection opens the workbook read-only and checks `required_sheets`.
+their digits. `decimals` is 0 to 18. Detection opens the workbook read-only and checks `required_sheets`, which
+is required and must list every sheet the blueprint uses (sections, account, `sheet` mappings). A
+mapped header or label that occurs more than once is an error. `optional = true` on a label
+mapping makes a missing label, or one with no value to its right, empty. The value of a label is
+the next non-empty cell to its right in the same row, so a blank value cell makes the lookup take
+the cell after it. With a comma `decimal_separator` the default `thousands_separator` is empty.
 Errors name the sheet, row or label and field, never cell values.
 
 ```toml

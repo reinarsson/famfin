@@ -24,7 +24,9 @@ from famfin.app.registry import ParserRegistry
 from famfin.blueprints import xlsx as xlsx_module
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader, load_blueprint_file
-from famfin.blueprints.xlsx import XlsxParser
+from famfin.blueprints.model import FieldMapping, Read
+from famfin.blueprints.records import FieldError
+from famfin.blueprints.xlsx import XlsxParser, convert_cell
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.main import app
 
@@ -201,15 +203,15 @@ def test_parse_zip_bomb_guard_refuses_inflated_archive(
 
 def test_parse_empty_leading_rows_keep_row_numbers(tmp_path: Path, bp: Any) -> None:
     activity = [[], [], ACTIVITY_HEADER, ["bad", "Fee", "x", 1, None, 1]]
-    with pytest.raises(ValueError, match=r"\[transactions\] row 4"):
+    with pytest.raises(ValueError, match=r"\[transactions\] sheet .Activity. row 4"):
         parse(tmp_path, bp, activity=activity)
 
 
-def test_openpyxl_uses_defusedxml() -> None:
+def test_load_workbook_openpyxl_defusedxml_is_active() -> None:
     assert openpyxl.DEFUSEDXML is True
 
 
-def test_detect_matches_required_sheets_and_reports_mismatches(tmp_path: Path, bp: Any) -> None:
+def test_detect_required_sheets_match_and_mismatch_report_reason(tmp_path: Path, bp: Any) -> None:
     loader = BlueprintLoader([bp_dir(tmp_path)], include_builtin=False)
     good = statement(tmp_path / "ok.xlsx")
     assert loader.detect(good) is not None
@@ -227,7 +229,7 @@ def bp_dir(tmp_path: Path) -> Path:
     return tmp_path / "bps"
 
 
-def test_schema_command_lists_xlsx_kind() -> None:
+def test_blueprints_schema_includes_xlsx_kind() -> None:
     result = runner.invoke(app, ["blueprints", "schema"])
     assert result.exit_code == 0
     schema = json.loads(result.stdout)
@@ -235,13 +237,13 @@ def test_schema_command_lists_xlsx_kind() -> None:
     assert "required_sheets" in schema["$defs"]["Detect"]["properties"]
 
 
-def test_registry_selects_xlsx_parser(bp: Any) -> None:
+def test_registry_get_xlsx_blueprint_returns_xlsx_parser(bp: Any) -> None:
     registry = ParserRegistry([DelimitedParser(), XmlParser(), XlsxParser()])
     assert isinstance(registry.get(bp), XlsxParser)
     assert not DelimitedParser().can_parse(bp) and not XmlParser().can_parse(bp)
 
 
-def test_blueprints_test_command_parses_xlsx_sample(tmp_path: Path, bp: Any) -> None:
+def test_blueprints_test_xlsx_sample_prints_canonical_json(tmp_path: Path, bp: Any) -> None:
     sample = statement(tmp_path / "s.xlsx")
     result = runner.invoke(
         app,
@@ -291,14 +293,14 @@ WRONG_KIND_CASES = [
 
 
 @pytest.mark.parametrize(("old", "new", "message"), WRONG_KIND_CASES)
-def test_model_rejects_keys_in_wrong_kind_or_layout(
+def test_blueprint_wrong_kind_or_layout_key_is_rejected(
     tmp_path: Path, old: str, new: str, message: str
 ) -> None:
     assert old in STATEMENT_TOML
     assert message in errors_for(tmp_path, STATEMENT_TOML.replace(old, new, 1))
 
 
-def test_model_rejects_xlsx_keys_in_delimited_read_and_xml_account(tmp_path: Path) -> None:
+def test_blueprint_xlsx_read_key_in_delimited_is_rejected(tmp_path: Path) -> None:
     from bp_samples import BANK_TOML
 
     text = errors_for(
@@ -310,7 +312,7 @@ def test_model_rejects_xlsx_keys_in_delimited_read_and_xml_account(tmp_path: Pat
     assert "[read] null_values: only valid for kind xlsx" in text
 
 
-def test_model_key_value_rejects_table_only_keys(tmp_path: Path) -> None:
+def test_blueprint_key_value_table_only_keys_are_rejected(tmp_path: Path) -> None:
     toml = KEY_VALUE_TOML.replace(
         'layout = "key_value"', 'layout = "key_value"\ntake = "last_row"\nheader_contains = ["a"]'
     )
@@ -319,7 +321,7 @@ def test_model_key_value_rejects_table_only_keys(tmp_path: Path) -> None:
     assert "[balances] header_contains: only valid for layout table" in text
 
 
-def test_model_xlsx_default_thousands_separator_is_comma_unless_set(tmp_path: Path) -> None:
+def test_read_options_default_thousands_is_comma_unless_set(tmp_path: Path) -> None:
     blueprint = load(tmp_path / "bps", "example-sheet-statement", STATEMENT_TOML)
     assert blueprint.read_options.thousands_separator == ","
     toml = STATEMENT_TOML.replace(
@@ -341,7 +343,7 @@ def rewrite_member(path: Path, member: str, change: Any) -> None:
             target.writestr(info, change(data) if info.filename == member else data)
 
 
-def test_model_comma_decimal_separator_drops_default_thousands_separator(tmp_path: Path) -> None:
+def test_read_options_comma_decimal_drops_default_thousands(tmp_path: Path) -> None:
     toml = STATEMENT_TOML.replace(
         'null_values = ["-"]', 'null_values = ["-"]\ndecimal_separator = ","'
     )
@@ -352,7 +354,7 @@ def test_model_comma_decimal_separator_drops_default_thousands_separator(tmp_pat
     assert result.transactions[0].amount.amount == Decimal("1.50")
 
 
-def test_model_equal_explicit_separators_are_rejected(tmp_path: Path) -> None:
+def test_blueprint_equal_explicit_separators_are_rejected(tmp_path: Path) -> None:
     toml = STATEMENT_TOML.replace(
         'null_values = ["-"]',
         'null_values = ["-"]\ndecimal_separator = ","\nthousands_separator = ","',
@@ -394,7 +396,7 @@ def test_parse_numeric_cells_in_text_fields_and_account_identifier(tmp_path: Pat
     assert result.account_identifiers == {"acct-1": "87654321"}
 
 
-def test_label_lookup_takes_next_non_empty_cell_to_the_right(tmp_path: Path) -> None:
+def test_parse_label_blank_value_cell_takes_next_non_empty_cell(tmp_path: Path) -> None:
     blueprint = load(tmp_path / "bps", "example-sheet-summary", KEY_VALUE_TOML)
     summary = summary_rows(**{"Ending Equity": None})
     summary[-1] = ["Ending Equity", None, "", 42]
@@ -402,7 +404,7 @@ def test_label_lookup_takes_next_non_empty_cell_to_the_right(tmp_path: Path) -> 
     assert result.balances[0].balance.amount == Decimal(42)
 
 
-def test_label_without_value_is_error_naming_label_or_none_when_optional(tmp_path: Path) -> None:
+def test_parse_label_without_value_errors_or_is_none_when_optional(tmp_path: Path) -> None:
     blueprint = load(tmp_path / "bps", "example-sheet-summary", KEY_VALUE_TOML)
     summary = summary_rows(**{"Ending Equity": None})
     with pytest.raises(ValueError, match="label 'Ending Equity' has no value"):
@@ -415,7 +417,7 @@ def test_label_without_value_is_error_naming_label_or_none_when_optional(tmp_pat
         XlsxParser().parse(statement(tmp_path / "in2.xlsx", summary=summary), relaxed)
 
 
-def test_optional_label_missing_gives_none_but_required_or_duplicate_fails(tmp_path: Path) -> None:
+def test_parse_optional_label_missing_gives_none_while_required_fails(tmp_path: Path) -> None:
     toml = STATEMENT_TOML.replace(
         'reference    = { column = "Ref", optional = true }',
         'reference    = { sheet = "Summary", label = "Memo", optional = true }',
@@ -451,3 +453,144 @@ def test_parse_truncated_sheet_xml_gives_clean_error(tmp_path: Path, bp: Any) ->
         ],
     )
     assert result.exit_code == 1 and "not a readable xlsx workbook" in result.output
+
+
+def variant(tmp_path: Path, old: str, new: str, name: str = "v") -> Any:
+    assert old in STATEMENT_TOML
+    return load(tmp_path / name, "example-sheet-statement", STATEMENT_TOML.replace(old, new, 1))
+
+
+ONE_ROW = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", " x ", 1.255, None, 1]]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_convert_cell_non_finite_number_is_rejected(bad: float) -> None:
+    # openpyxl cannot write these, so the conversion is exercised directly.
+    mapping = FieldMapping(column="Amount")
+    with pytest.raises(FieldError, match="not a valid number"):
+        convert_cell("amount", mapping, bad, Read())
+
+
+def test_blueprint_required_sheets_must_be_listed_and_cover_references(tmp_path: Path) -> None:
+    empty = STATEMENT_TOML.replace('required_sheets = ["Summary", "Activity"]', "")
+    assert "[detect] required_sheets: required for kind xlsx" in errors_for(tmp_path, empty)
+    partial = STATEMENT_TOML.replace('["Summary", "Activity"]', '["Activity"]')
+    text = errors_for(tmp_path, partial)
+    assert "[account] sheet: 'Summary' is not in [detect] required_sheets" in text
+    assert "[transactions.fields] currency: sheet 'Summary' is not in" in text
+    other = STATEMENT_TOML.replace('sheet = "Activity"\nlayout', 'sheet = "Elsewhere"\nlayout', 1)
+    assert "[transactions] sheet: 'Elsewhere' is not in" in errors_for(tmp_path, other)
+
+
+def test_detect_unrelated_workbook_under_any_glob_is_not_matched(tmp_path: Path) -> None:
+    variant(tmp_path, 'filename_glob = "*.xlsx"', 'filename_glob = "*"', "bps")
+    loader = BlueprintLoader([tmp_path / "bps"], include_builtin=False)
+    unrelated = make_workbook(tmp_path / "other.xlsx", {"Notes": [["a", "b"]]})
+    assert loader.detect(unrelated) is None
+    assert loader.detect(statement(tmp_path / "ok.xlsx")) is not None
+
+
+def test_detect_two_matching_xlsx_blueprints_are_ambiguous(tmp_path: Path) -> None:
+    directory = tmp_path / "bps"
+    load(directory, "first-sheet", STATEMENT_TOML.replace("example-sheet-statement", "first-sheet"))
+    load(
+        directory, "second-sheet", STATEMENT_TOML.replace("example-sheet-statement", "second-sheet")
+    )
+    loader = BlueprintLoader([directory], include_builtin=False)
+    found, reason = loader.detect_with_reason(statement(tmp_path / "in.xlsx"))
+    assert found is None and reason.startswith("ambiguous")
+
+
+def test_parse_duplicate_mapped_header_is_error_but_unmapped_is_fine(
+    tmp_path: Path, bp: Any
+) -> None:
+    unmapped = [
+        [*ACTIVITY_HEADER, "Extra", "Extra"],
+        ["01/12/2026 10:00:00", "Fee", "x", 1, 0, 1, 8, 9],
+    ]
+    assert len(parse(tmp_path, bp, activity=unmapped).transactions) == 1
+    mapped = [[*ACTIVITY_HEADER, "Amount"], ["01/12/2026 10:00:00", "Fee", "x", 1, 0, 1, 9]]
+    with pytest.raises(ValueError, match="sheet 'Activity': header 'Amount' occurs more than"):
+        parse(tmp_path, bp, activity=mapped)
+
+
+def test_blueprint_decimals_above_cap_is_rejected(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace('null_values = ["-"]', 'null_values = ["-"]\ndecimals = 19')
+    assert "less than or equal to 18" in errors_for(tmp_path, toml)
+    ok = STATEMENT_TOML.replace('null_values = ["-"]', 'null_values = ["-"]\ndecimals = 18')
+    assert load(tmp_path / "ok", "example-sheet-statement", ok).read_options.decimals == 18
+
+
+def test_parse_table_row_error_names_sheet_and_row(tmp_path: Path, bp: Any) -> None:
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "oops", None, 1]]
+    with pytest.raises(ValueError, match=r"\[transactions\] sheet 'Activity' row 2: field amount"):
+        parse(tmp_path, bp, activity=activity)
+
+
+def test_parse_sign_invert_flips_numeric_and_text_amounts(tmp_path: Path) -> None:
+    blueprint = variant(tmp_path, 'amount       = { column = "Amount" }',
+                        'amount       = { column = "Amount", sign = "invert" }')  # fmt: skip
+    activity = [
+        ACTIVITY_HEADER,
+        ["01/12/2026 10:00:00", "Fee", "x", 5, None, 1],
+        ["02/12/2026 10:00:00", "Fee", "x", "(2.50)", None, 1],
+    ]
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
+    assert [t.amount.amount for t in result.transactions] == [Decimal(-5), Decimal("2.50")]
+
+
+def test_parse_skip_where_is_empty_drops_rows_with_empty_cell(tmp_path: Path) -> None:
+    blueprint = variant(tmp_path, 'skip_where = { column = "Type", equals = "Total" }',
+                        'skip_where = { column = "Details", is_empty = true }')  # fmt: skip
+    activity = [
+        ACTIVITY_HEADER,
+        ["01/12/2026 10:00:00", "Fee", "kept", 1, None, 1],
+        ["02/12/2026 10:00:00", "Fee", None, 2, None, 2],
+        ["03/12/2026 10:00:00", "Fee", "  ", 3, None, 3],
+    ]
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
+    assert [t.amount.amount for t in result.transactions] == [Decimal(1)]
+
+
+def test_parse_decimals_option_sets_quantize_scale(tmp_path: Path) -> None:
+    blueprint = variant(tmp_path, 'null_values = ["-"]', 'null_values = ["-"]\ndecimals = 2')
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=ONE_ROW), blueprint)
+    assert result.transactions[0].amount.amount == Decimal("1.26")  # half-even on repr 1.255
+    zero = variant(tmp_path, 'null_values = ["-"]', 'null_values = ["-"]\ndecimals = 0', "z")
+    again = XlsxParser().parse(statement(tmp_path / "z.xlsx", activity=ONE_ROW), zero)
+    assert str(again.transactions[0].amount.amount) == "1"
+
+
+def test_parse_brackets_without_option_fail_as_invalid_number(tmp_path: Path) -> None:
+    blueprint = variant(tmp_path, "negative_brackets = true", "negative_brackets = false")
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "(1.00)", None, 1]]
+    with pytest.raises(ValueError, match="field amount: not a valid number"):
+        XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
+
+
+def test_parse_strip_trims_text_but_plain_text_keeps_whitespace(tmp_path: Path) -> None:
+    stripping = 'description  = { column = "Details", optional = true, strip = true }'
+    bp_strip = variant(tmp_path, stripping, 'description  = { column = "Details" }', "plain")
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", " x ", 1, None, 1]]
+    plain = XlsxParser().parse(statement(tmp_path / "a.xlsx", activity=activity), bp_strip)
+    assert plain.transactions[0].description == " x "
+    stripped = XlsxParser().parse(
+        statement(tmp_path / "b.xlsx", activity=activity),
+        load(tmp_path / "s", "example-sheet-statement", STATEMENT_TOML),
+    )
+    assert stripped.transactions[0].description == "x"
+
+
+def test_parse_key_value_section_reads_cross_sheet_label(tmp_path: Path) -> None:
+    toml = KEY_VALUE_TOML.replace(
+        'currency = { label = "Currency" }',
+        'currency = { sheet = "Other", label = "Ccy" }',
+    ).replace('["Summary"]', '["Summary", "Other"]')
+    blueprint = load(tmp_path / "bps", "example-sheet-summary", toml)
+    path = make_workbook(
+        tmp_path / "in.xlsx", {"Summary": summary_rows(), "Other": [["Ccy", "EUR"]]}
+    )
+    assert XlsxParser().parse(path, blueprint).balances[0].balance.currency == "EUR"
+    missing = make_workbook(tmp_path / "m.xlsx", {"Summary": summary_rows(), "Other": [["x", 1]]})
+    with pytest.raises(ValueError, match="sheet 'Other': label 'Ccy' not found"):
+        XlsxParser().parse(missing, blueprint)

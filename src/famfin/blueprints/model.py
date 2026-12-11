@@ -70,6 +70,9 @@ LAYOUT_KEY_VALUE = "key_value"
 #: Default for xlsx `[read] thousands_separator` (text cells only; numeric cells need none).
 XLSX_DEFAULT_THOUSANDS = ","
 
+#: Upper bound for xlsx `[read] decimals`; Decimal quantizing beyond it is pointless.
+MAX_XLSX_DECIMALS = 18
+
 #: Read options that only apply to one file kind; setting them for another kind is an error.
 DELIMITED_READ_KEYS = frozenset(
     {
@@ -196,7 +199,7 @@ class Read(BaseModel):
     skip_rows_where: Condition | None = None
     null_values: list[str] = []
     negative_brackets: bool = False
-    decimals: Annotated[int, Field(ge=0)] = 6
+    decimals: Annotated[int, Field(ge=0, le=MAX_XLSX_DECIMALS)] = 6
 
     @field_validator("delimiter", "quotechar", "decimal_separator")
     @classmethod
@@ -477,6 +480,24 @@ class Blueprint(BaseModel):
                 if getattr(acc, key) is not None:
                     problems.append(f"[account] {key}: not valid for kind xlsx (use sheet+label)")
             self._check_read_keys(DELIMITED_READ_KEYS, "delimited", problems)
+            self._check_sheets_listed(problems)
+
+    def _check_sheets_listed(self, problems: list[str]) -> None:
+        listed = set(self.detect.required_sheets)
+        if not listed:
+            problems.append("[detect] required_sheets: required for kind xlsx")
+        for name, sec in self.sections():
+            if sec.sheet is not None and sec.sheet not in listed:
+                problems.append(f"[{name}] sheet: {sec.sheet!r} is not in [detect] required_sheets")
+            for field_name, mapping in sec.fields.items():
+                if mapping.sheet is not None and mapping.sheet not in listed:
+                    problems.append(
+                        f"[{name}.fields] {field_name}: sheet {mapping.sheet!r} "
+                        "is not in [detect] required_sheets"
+                    )
+        acc_sheet = self.account.sheet
+        if acc_sheet is not None and acc_sheet not in listed:
+            problems.append(f"[account] sheet: {acc_sheet!r} is not in [detect] required_sheets")
 
     def _check_read_keys(self, keys: frozenset[str], other_kind: str, problems: list[str]) -> None:
         if self.read is None:
