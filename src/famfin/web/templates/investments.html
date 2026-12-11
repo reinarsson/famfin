@@ -25,7 +25,7 @@
       <td>{{ row.as_of.isoformat() }}</td>
       <td class="num">{{ row.quantity | quantity }}</td>
       <td class="num">{{ row.price.amount | price }} {{ row.price.currency }}</td>
-      <td class="num">{{ (row.value.base.amount if row.value.base else None) | money("no exchange rate " ~ row.value.native.currency ~ "/" ~ currency ~ "; not included") }}</td>
+      <td class="num">{{ (row.value.base.amount if row.value.base else None) | money(row.value.native.currency | no_rate(currency)) }}</td>
       <td class="num">{% if row.cost is none %}{{ None | money("no cost basis") }}{% elif row.cost.base is none %}{{ None | money("no exchange rate for the cost") }}{% else %}{{ row.cost.base.amount | money }}{% endif %}</td>
       <td class="num">{{ (row.gain.amount if row.gain else None) | money("no cost basis or no exchange rate") }}</td>
       <td class="num">{{ row.gain_pct | percent("no cost basis or no exchange rate") }}</td>
