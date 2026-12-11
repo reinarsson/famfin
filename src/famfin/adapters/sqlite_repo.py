@@ -31,6 +31,7 @@ from famfin.domain.model import (
     Account,
     AssetClass,
     BalanceSnapshot,
+    FxRate,
     ImportBatch,
     Instrument,
     PositionSnapshot,
@@ -43,6 +44,7 @@ __all__ = ["SCHEMA_VERSION", "SqliteLedgerRepository"]
 
 
 MIN_SQLITE_VERSION = (3, 35, 0)  # INSERT ... RETURNING
+FIRST_SCHEMA_VERSION = 1
 
 
 def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None:
@@ -85,6 +87,10 @@ class SqliteLedgerRepository:
                     # One explicit transaction: the schema and its version appear together.
                     schema.metadata.create_all(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
+                elif version == FIRST_SCHEMA_VERSION:
+                    # Version 2 only adds fx_rates; see docs/SPEC.md "Storage".
+                    schema.fx_rates.create(conn)
+                    conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         except SQLAlchemyError:
             # `from None`: the SQLAlchemy message can echo statement parameters (S5).
             raise LedgerError("database error while opening the ledger") from None
@@ -99,12 +105,16 @@ class SqliteLedgerRepository:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
+        *,
+        rates: list[FxRate],
     ) -> SaveResult:
         if batch.imported_at.tzinfo is None:
             raise ValueError("batch.imported_at must be timezone-aware")
         try:
             with self._engine.begin() as conn:
-                return self._write_batch(conn, batch, transactions, balances, positions, accounts)
+                return self._write_batch(
+                    conn, batch, transactions, balances, positions, accounts, rates
+                )
         except SQLAlchemyError:
             raise LedgerError("database error while saving the batch") from None
 
@@ -116,6 +126,7 @@ class SqliteLedgerRepository:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         accounts: list[Account],
+        rates: list[FxRate],
     ) -> SaveResult:
         conn.execute(
             schema.batches.insert().values(
@@ -166,7 +177,30 @@ class SqliteLedgerRepository:
                 .values(counts=json.dumps(counts, sort_keys=True), warnings=json.dumps(warnings))
             )
         SqliteLedgerRepository._replace_snapshots(conn, balances, positions)
+        SqliteLedgerRepository._upsert_rates(conn, rates)
         return result
+
+    @staticmethod
+    def _upsert_rates(conn: Connection, rates: list[FxRate]) -> None:
+        if not rates:
+            return
+        upsert = sqlite_insert(schema.fx_rates)
+        conn.execute(
+            upsert.on_conflict_do_update(
+                index_elements=["as_of", "from_currency", "to_currency"],
+                set_={"rate": upsert.excluded.rate, "batch_id": upsert.excluded.batch_id},
+            ),
+            [
+                {
+                    "as_of": r.as_of.isoformat(),
+                    "from_currency": r.from_currency,
+                    "to_currency": r.to_currency,
+                    "rate": r.rate,
+                    "batch_id": r.batch_id,
+                }
+                for r in rates
+            ],
+        )
 
     @staticmethod
     def _insert_transactions(conn: Connection, transactions: list[Transaction]) -> SaveResult:
@@ -322,6 +356,35 @@ class SqliteLedgerRepository:
             )
             for r in rows
         ]
+
+    def latest_rate(
+        self, from_currency: str, to_currency: str, on_or_before: date
+    ) -> FxRate | None:
+        r = schema.fx_rates.c
+        stmt = (
+            select(schema.fx_rates)
+            .where(
+                r.from_currency == from_currency,
+                r.to_currency == to_currency,
+                r.as_of <= on_or_before.isoformat(),
+            )
+            .order_by(r.as_of.desc())
+            .limit(1)
+        )
+        try:
+            with self._engine.connect() as conn:
+                row = conn.execute(stmt).mappings().first()
+        except SQLAlchemyError:
+            raise LedgerError("database error while reading rates") from None
+        if row is None:
+            return None
+        return FxRate(
+            as_of=date.fromisoformat(row[r.as_of]),
+            from_currency=row[r.from_currency],
+            to_currency=row[r.to_currency],
+            rate=row[r.rate],
+            batch_id=row[r.batch_id],
+        )
 
     def get_positions(
         self,

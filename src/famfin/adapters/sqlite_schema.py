@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 # Stored as TEXT for an exact Decimal round trip; floats are rejected. See docs/SPEC.md "Storage".
@@ -112,4 +112,15 @@ positions = Table(
     Column("batch_id", Text, ForeignKey("batches.id"), nullable=False),
     Column("isin_key", Text, nullable=False),
     PrimaryKeyConstraint("account_id", "as_of", "symbol", "currency", "isin_key"),
+)
+
+fx_rates = Table(
+    "fx_rates",
+    metadata,
+    Column("as_of", Text, nullable=False),
+    Column("from_currency", Text, nullable=False),
+    Column("to_currency", Text, nullable=False),
+    Column("rate", DecimalText, nullable=False),
+    Column("batch_id", Text, ForeignKey("batches.id"), nullable=False),
+    PrimaryKeyConstraint("as_of", "from_currency", "to_currency"),
 )
