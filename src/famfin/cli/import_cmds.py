@@ -7,14 +7,12 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from famfin.adapters.clock import SystemClock
 from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
-from famfin.adapters.ledger_fx import LedgerFxRates
 from famfin.app.approval import ApprovalService
 from famfin.app.import_service import ImportOutcome, ImportService
+from famfin.app.positions import PositionListing
 from famfin.app.registry import ParserRegistry
-from famfin.app.reports import ReportService
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.blueprint_cmds import (
@@ -78,10 +76,7 @@ def show_positions(date_text: str | None, account: str | None) -> None:
             except ValueError:
                 raise ValueError("--date must be YYYY-MM-DD") from None
         repo = open_home().repo()
-        config = open_home().config()
-        reports = ReportService(
-            repo, LedgerFxRates(repo), config.base_currency, SystemClock(), config.accounts
-        )
+        reports = PositionListing(repo)
         positions = reports.positions(as_of, account)
         aliases = reports.account_aliases()
         if not positions:

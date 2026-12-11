@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from famfin.app.positions import PositionListing
 from famfin.app.report_models import (
     STALE_AFTER_DAYS,
     CashRow,
@@ -47,22 +48,12 @@ class ReportService:
         self._configured = accounts
 
     def account_aliases(self) -> dict[str, str]:
-        return {a.id: a.alias for a in self._ledger.accounts()}
+        return PositionListing(self._ledger).account_aliases()
 
     def positions(
-        self,
-        as_of: date | None = None,
-        account_alias: str | None = None,
+        self, as_of: date | None = None, account_alias: str | None = None
     ) -> list[PositionSnapshot]:
-        if account_alias is None:
-            return self._ledger.get_positions(as_of=as_of)
-        ids = [a.id for a in self._ledger.accounts() if a.alias == account_alias]
-        if not ids:
-            raise ValueError(f"no account with alias '{account_alias}'")
-        found: list[PositionSnapshot] = []
-        for account_id in ids:
-            found.extend(self._ledger.get_positions(as_of=as_of, account_id=account_id))
-        return found
+        return PositionListing(self._ledger).positions(as_of, account_alias)
 
     # Valuation date is the snapshot's own as_of, so a stale account is valued at its last known
     # rate rather than today's; see docs/SPEC.md "Currency conversion".

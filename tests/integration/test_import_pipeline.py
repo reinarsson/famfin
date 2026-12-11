@@ -321,6 +321,15 @@ def test_report_service_alias_lookup(home: Path) -> None:
         reports.positions(account_alias="x")
 
 
+def test_show_positions_bare_home_without_config_reports_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAMFIN_HOME", str(tmp_path / "bare"))
+    code, out = run("show", "positions")
+    assert code == 0, out
+    assert "No positions found." in out
+
+
 @pytest.fixture
 def approve_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     monkeypatch.setenv("FAMFIN_HOME", str(tmp_path / "emptyhome"))
