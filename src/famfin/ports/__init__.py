@@ -13,6 +13,8 @@ from famfin.domain.model import (
     FxRate,
     ImportBatch,
     PositionSnapshot,
+    SnapshotCoverage,
+    SnapshotKind,
     Transaction,
 )
 
@@ -91,6 +93,7 @@ class LedgerRepository(Protocol):
         accounts: list[Account],
         *,
         rates: list[FxRate],
+        coverage: list[SnapshotCoverage] | None = None,
     ) -> SaveResult: ...
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool: ...
@@ -108,6 +111,10 @@ class LedgerRepository(Protocol):
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[BalanceSnapshot]: ...
+
+    def get_coverage(
+        self, as_of: date | None = None, kind: SnapshotKind | None = None
+    ) -> list[SnapshotCoverage]: ...
 
     def snapshot_dates(self, start: date | None = None, end: date | None = None) -> list[date]: ...
 

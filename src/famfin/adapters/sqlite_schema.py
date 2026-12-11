@@ -114,6 +114,16 @@ positions = Table(
     PrimaryKeyConstraint("account_id", "as_of", "symbol", "currency", "isin_key"),
 )
 
+snapshot_coverage = Table(
+    "snapshot_coverage",
+    metadata,
+    Column("account_id", Text, ForeignKey("accounts.id"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("as_of", Text, nullable=False),
+    Column("batch_id", Text, ForeignKey("batches.id"), nullable=False),
+    PrimaryKeyConstraint("account_id", "kind", "as_of"),
+)
+
 fx_rates = Table(
     "fx_rates",
     metadata,
