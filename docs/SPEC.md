@@ -71,7 +71,7 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 
 ## Configuration
 - Files in `<home>/config/`: `famfin.toml` (base currency, household members, blueprint
-  directories), `banks.toml`, `cards.toml`, `investments.toml`, `other.toml` (receipts and reference
+  directories, inbox), `banks.toml`, `cards.toml`, `investments.toml`, `other.toml` (receipts and reference
   data). `famfin init` creates the home and copies `config.example/`; it never overwrites.
 - Each category file holds one table per source, keyed by an owner-chosen id:
   `name`, `country`, `blueprints` (format ids this source exports in), and `[[<id>.accounts]]` with
@@ -85,8 +85,11 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - `famfin.toml` may set `inbox = "<path>"` (default `<home>/inbox`). `~` is expanded and a
   relative path resolves against `<home>/config/`. The archive always stays in the home. Importing
   from the inbox fails with a one-line message naming the configured path when the inbox does not
-  exist (nothing is created), is inside a git working tree, is the home itself or is inside
-  `<home>/archive`. `famfin import <file>` ignores the inbox setting.
+  exist or is not a folder (nothing is created), is inside a git working tree, or is inside the
+  home other than `<home>/inbox` itself (so not the home, `config/`, `data/` or `archive/`). The
+  setting is read only when importing from the inbox: a bad value never blocks `famfin import
+  <file>`, `serve` or the blueprint commands. A path that cannot be resolved (for example an
+  unknown `~user`) is reported as `famfin.toml: inbox: cannot resolve path`.
 - `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
   available. A typical setup points one entry at the repo's `private/blueprints/`.
 - `config.example/` contains no real sources; it shows one fictional source per category.

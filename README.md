@@ -185,8 +185,8 @@ Blueprints for an institution's own format belong in a private folder outside th
 
 - famfin stores no credentials, makes no network calls, and runs no AI during import.
 - The home, with its config, inbox, archive and database, must not be inside a git working tree.
-  famfin refuses one that is, and likewise a configured inbox elsewhere, the home itself, or a
-  folder inside the archive.
+  famfin refuses one that is. It also refuses a configured inbox inside a git working tree, or
+  inside the famfin home other than `<home>/inbox`.
 - Account identifiers are matched by suffix and only ever shown masked. Error messages never
   contain account identifiers or amounts from an export.
 - XML is parsed with `defusedxml`, with DTDs forbidden.
