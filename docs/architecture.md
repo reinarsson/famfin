@@ -72,7 +72,7 @@ flowchart TB
 
     subgraph core["Domain and ports: no I/O, no frameworks"]
         domain["Canonical model<br/>Money · Source · Account · Transaction · Instrument<br/>BalanceSnapshot · PositionSnapshot · ImportBatch"]
-        ports{{"Ports (typing.Protocol)<br/>FileStore · BlueprintStore · Parser<br/>LedgerRepository · AccountResolver · FxRates"}}
+        ports{{"Ports (typing.Protocol)<br/>FileStore · BlueprintStore · Parser<br/>LedgerRepository · AccountResolver · FxRates · Clock"}}
     end
 
     subgraph driven["Driven adapters"]
@@ -82,7 +82,9 @@ flowchart TB
         camt["camt.053 parser<br/>v0.2"]
         sqlite["SqliteLedgerRepository<br/>SQLAlchemy Core on SQLite"]
         resolver["ConfigAccountResolver<br/>identifier suffixes from config"]
-        fx["FX rates adapter<br/>v0.4"]
+        fx["LedgerFxRates<br/>reads stored rates · v0.3"]
+        fxsrcadapter["Rate-file source<br/>v0.4"]
+        clock["SystemClock"]
     end
 
     cli --> importsvc
@@ -93,7 +95,7 @@ flowchart TB
     driven -->|implements| ports
 
     classDef planned stroke-dasharray: 5 5
-    class web,camt,processors,fx planned
+    class web,camt,processors,fxsrcadapter planned
 ```
 
 ## 3. Import flow: `famfin import`
@@ -124,8 +126,8 @@ sequenceDiagram
             P-->>Svc: ParseResult (records, account identifiers, warnings)
             Svc->>AR: resolve each account identifier
             Svc->>Dd: deduplicate(transactions, batch): assign fingerprints
-            Svc->>Repo: save_batch(batch, transactions, balances, positions)
-            Note over Repo: one database transaction. Transactions inserted,<br/>known fingerprints skipped. Positions and balances<br/>replace the account's day
+            Svc->>Repo: save_batch(batch, transactions, balances, positions, rates)
+            Note over Repo: one database transaction. Transactions inserted,<br/>known fingerprints skipped. Positions and balances<br/>replace the account's day. Rates upserted
             Repo-->>Svc: SaveResult (inserted, skipped)
             Svc->>FS: archive(file, source, year)
         else no match, validation failed or account not resolved
@@ -162,12 +164,14 @@ flowchart LR
     resolve --> tx["Transactions<br/>fingerprint + occurrence<br/>insert, skip known"]
     resolve --> snap["Positions and balances<br/>replace the account's day"]
     tx --> store[("Ledger<br/>SQLite")]
+    validate --> rates["FX rates<br/>not tied to an account<br/>upsert by pair and date"]
     snap --> store
+    rates --> store
     store --> transfers["Match transfers<br/>v0.4"]
     transfers --> categorize["Categorize by rules<br/>v0.4"]
     categorize --> receipts["Match receipts<br/>v0.5"]
-    store --> report["ReportService<br/>FX at report time"]
-    report --> ui["Web UI · v0.3<br/>positions · net worth · spending · house expenses"]
+    store --> report["ReportService<br/>FX at report time<br/>LedgerFxRates"]
+    report --> ui["Web UI · v0.3<br/>net worth · investments · cash"]
 
     classDef planned stroke-dasharray: 5 5
     class transfers,categorize,receipts,ui planned
@@ -306,6 +310,14 @@ classDiagram
         +amount: Decimal
         +currency: str
     }
+    class FxRate {
+        <<value object>>
+        +as_of: date
+        +from_currency: str
+        +to_currency: str
+        +rate: Decimal
+        +batch_id: str
+    }
     class Category {
         <<planned v0.4>>
         +id: str
@@ -335,6 +347,7 @@ classDiagram
     ImportBatch "1" --> "*" Transaction : created
     ImportBatch "1" --> "*" BalanceSnapshot : created
     ImportBatch "1" --> "*" PositionSnapshot : created
+    ImportBatch "1" --> "*" FxRate : created
     Transaction "*" --> "0..1" Category
     Transfer "1" --> "2" Transaction
     Receipt "*" --> "0..1" Transaction
@@ -393,6 +406,7 @@ classDiagram
         +transactions: list~Transaction~
         +balances: list~BalanceSnapshot~
         +positions: list~PositionSnapshot~
+        +rates: list~FxRate~
         +account_identifiers: dict
         +account_aliases: dict
         +warnings: list~str~
@@ -409,7 +423,8 @@ classDiagram
     }
     class LedgerRepository {
         <<port>>
-        +save_batch(batch, transactions, balances, positions) SaveResult
+        +save_batch(batch, transactions, balances, positions, rates) SaveResult
+        +get_rate(from_currency, to_currency, on_or_before) Optional~FxRate~
         +batch_exists(sha256, id, version) bool
         +list_batches() list~ImportBatch~
         +get_positions(as_of, account_id) list~PositionSnapshot~
@@ -429,9 +444,17 @@ classDiagram
         <<port>>
         +rate(from_currency, to_currency, as_of) Optional~Decimal~
     }
+    class Clock {
+        <<port>>
+        +today() date
+    }
+    class LedgerFxRates
     class ReportService {
         +positions(as_of, account_alias) list~PositionSnapshot~
         +account_aliases() dict
+        +net_worth(as_of) NetWorth
+        +investments(as_of) Holdings
+        +cash(as_of) CashView
     }
     class WebApp {
         <<planned v0.3>>
@@ -456,7 +479,10 @@ classDiagram
     LedgerRepository ..> SaveResult : returns
     ApprovalService ..> Parser : parses the sample
     ReportService --> LedgerRepository
-    ReportService ..> FxRates : v0.4
+    ReportService --> FxRates
+    ReportService --> Clock
+    FxRates <|.. LedgerFxRates
+    LedgerFxRates --> LedgerRepository
     WebApp --> ReportService
 ```
 
