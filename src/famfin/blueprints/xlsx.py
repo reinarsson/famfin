@@ -184,10 +184,11 @@ def _skipped(cond: Condition | None, index: dict[str, int], row: Row) -> bool:
     return _text(cell) == cond.equals
 
 
-def _identifier(cell: Any) -> str:
+def _identifier(cell: Any, opts: Read) -> str:
     if isinstance(cell, bool) or cell is None:
         return ""
-    return cell.strip() if isinstance(cell, str) else str(cell)
+    text = cell.strip() if isinstance(cell, str) else str(cell)
+    return "" if text in opts.null_values else text
 
 
 class XlsxParser:
@@ -262,7 +263,7 @@ class XlsxParser:
         if account.label is None:
             return keys.key_for("")
         assert account.sheet is not None
-        ident = _identifier(sheets.labelled(account.sheet, account.label))
+        ident = _identifier(sheets.labelled(account.sheet, account.label), blueprint.read_options)
         if not ident:
             raise ValueError(f"{label}: [{name}] field account: identifier is empty")
         return keys.key_for(ident)
