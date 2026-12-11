@@ -27,7 +27,7 @@ repository. The examples below are fictional.
 | `[read]` | Delimited only: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where` |
 | `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account |
 | `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "BASE_SUMMARY" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
-| `[validate]` | Checks that make silent misreads loud: `min_rows`, `required_fields`, `balance_continuity`, `currencies` |
+| `[validate]` | Checks that make silent misreads loud: `min_rows` (counts transactions, balances and positions; rates are auxiliary and do not count unless the format produces only rates), `required_fields`, `balance_continuity`, `currencies` |
 
 ### Field mappings
 
@@ -66,7 +66,7 @@ must be mapped, in `fields` or, for XML, `container_fields`):
 - balances: `as_of`, `balance`, `currency`
 - positions: `as_of`, `symbol`, `currency`, `quantity`, `price`, `market_value`
 - rates: `as_of`, `from_currency`, `to_currency`, `rate` (all required; `rate` must be greater
-  than 0; currencies are 3 letters and are uppercased)
+  than 0; currencies are 3 letters, are uppercased and must differ)
 
 Rates are not tied to an account. A `[rates]` section has the same structure as the others, but
 for XML its `container` and `records` are required and the container need not equal the

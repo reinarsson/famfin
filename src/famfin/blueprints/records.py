@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 from famfin.blueprints.model import (
     DATE_FIELDS,
@@ -217,24 +217,36 @@ def make_rate(values: dict[str, Any]) -> FxRate:
     rate = values["rate"]
     if rate <= 0:
         raise FieldError("field rate: must be greater than 0")
+    from_currency = _rate_currency(values, "from_currency")
+    to_currency = _rate_currency(values, "to_currency")
+    if from_currency == to_currency:
+        raise FieldError("field to_currency: must differ from from_currency")
     return FxRate(
         as_of=values["as_of"],
-        from_currency=_rate_currency(values, "from_currency"),
-        to_currency=_rate_currency(values, "to_currency"),
+        from_currency=from_currency,
+        to_currency=to_currency,
         rate=rate,
         batch_id="",
     )
 
 
-def build(
-    record_type: RecordType, values: dict[str, Any], key: str | None
-) -> Transaction | BalanceSnapshot | PositionSnapshot | FxRate:
+def _check_required(record_type: RecordType, values: dict[str, Any]) -> None:
     for name in REQUIRED_FIELDS[record_type]:
         if values.get(name) is None:
             raise FieldError(f"field {name}: required value is missing")
-    if record_type == "rates":
-        return make_rate(values)
-    assert key is not None
+
+
+def build_rate(values: dict[str, Any]) -> FxRate:
+    _check_required("rates", values)
+    return make_rate(values)
+
+
+def build(
+    record_type: Literal["transactions", "balances", "positions"],
+    values: dict[str, Any],
+    key: str,
+) -> Transaction | BalanceSnapshot | PositionSnapshot:
+    _check_required(record_type, values)
     match record_type:
         case "transactions":
             return make_transaction(values, key)

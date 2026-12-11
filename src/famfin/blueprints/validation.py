@@ -90,7 +90,14 @@ def validate_result(blueprint: Blueprint, result: ParseResult) -> None:
         "rates": result.rates,
     }
     failures: list[str] = []
-    total = sum(len(v) for v in records.values())
+    # Rates are auxiliary reference data: they must not satisfy min_rows for the main records,
+    # unless the blueprint produces nothing else; see docs/blueprints.md "[validate]".
+    counted = [
+        v
+        for k, v in records.items()
+        if k != "rates" or set(blueprint.blueprint.produces) == {"rates"}
+    ]
+    total = sum(len(v) for v in counted)
     if total < rules.min_rows:
         failures.append(f"expected at least {rules.min_rows} record(s), found {total}")
     for field_name in rules.required_fields:

@@ -12,6 +12,7 @@ from famfin.blueprints.records import (
     FieldError,
     asset_class_warning,
     build,
+    build_rate,
     clean,
     convert,
 )
@@ -110,11 +111,11 @@ class XmlParser:
                         if shared is None:
                             shared = self._shared(section.container_fields, container)
                         # Rates belong to no account; a rates-only container registers none.
-                        key = None if name == "rates" else self._key(blueprint, container, keys)
+                        key = "" if name == "rates" else self._key(blueprint, container, keys)
                         values = dict(shared)
                         for field_name, mapping in section.fields.items():
                             values[field_name] = self._value(field_name, mapping, element)
-                        record = build(name, values, key)
+                        record = build_rate(values) if name == "rates" else build(name, values, key)
                         getattr(result, name).append(record)
                         if name == "positions":
                             warning = asset_class_warning(label, number, values)
