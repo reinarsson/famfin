@@ -1,7 +1,7 @@
 # Blueprints
 
 A blueprint tells famfin how to read one export format, in one version. It is data, not code:
-famfin has one interpreter per file kind (`delimited`, `xml`) that applies any blueprint. When an
+famfin has one interpreter per file kind (`delimited`, `xml`, `xlsx`) that applies any blueprint. When an
 institution changes its export, you add a new blueprint version; no code changes.
 
 Blueprints for standard formats can ship with famfin. Blueprints for an institution's own format
@@ -23,9 +23,9 @@ repository. The examples below are fictional.
 | Section | Purpose |
 |---|---|
 | `[blueprint]` | Identity: `id`, `version`, `kind`, `source` (source id, omitted for standard formats), `produces`, `description`, `status` (`draft` or `approved`) |
-| `[detect]` | How to recognise the file: `filename_glob`, `encoding`, and for delimited files `header_contains`; for XML `root_element` and optional `required_paths` |
-| `[read]` | Delimited only: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where` |
-| `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account |
+| `[detect]` | How to recognise the file: `filename_glob`, `encoding`, and for delimited files `header_contains`; for XML `root_element` and optional `required_paths`; for xlsx `required_sheets` |
+| `[read]` | Delimited: `delimiter`, `quotechar`, `header_row`, `skip_rows_after_header`, `skip_footer_rows`, `decimal_separator`, `thousands_separator`, `date_format`, `skip_rows_where`. xlsx: `null_values`, `negative_brackets`, `decimals`, `decimal_separator`, `thousands_separator`, `date_format` (see "xlsx workbooks") |
+| `[account]` | How to find the account: `column` / `attribute` holding an identifier (matched by suffix against `match` in config), or a fixed `alias` when an export is always one account; for xlsx `sheet` + `label` (a labelled cell) |
 | `[transactions]`, `[balances]`, `[positions]`, `[rates]` | One section per record type the format `produces`. Each has a `fields` table mapping canonical fields to the file. XML sections also have `container` (repeating parent, for example one per account), `records` (path below the container) and `container_fields` (values taken from the container). Optional: `skip_where` (for example `{ attribute = "currency", equals = "TOTAL" }`), and for balances in delimited files `take` (`last_row_per_day`, `last_row`) |
 | `[validate]` | Checks that make silent misreads loud: `min_rows` (counts transactions, balances and positions; rates are auxiliary and do not count unless the format produces only rates), `required_fields`, `balance_continuity`, `currencies` |
 
@@ -93,6 +93,78 @@ are dropped before `skip_footer_rows` applies.
 `take` (delimited balances) assumes chronological file order, oldest first: `last_row_per_day`
 keeps the last row of each account and day, `last_row` the last row of each account.
 `balance_continuity = true` requires `take` on `[balances]` (and both transactions and balances).
+
+### xlsx workbooks
+
+Kind `xlsx` reads the cached cell values of a workbook (formulas are never evaluated), read-only,
+and refuses files above 20 MiB. A section names a `sheet` and a `layout`:
+
+- `table`: `header_contains` lists header texts; the header row is the first row whose cells
+  (compared stripped and exactly) include every entry. Records are the rows below it up to the
+  first completely empty row. `{ column = "Amount" }` is the header text. `take = "last_row"`
+  (balances) keeps only the last record. `skip_where` uses `column`.
+- `key_value`: label in the first column, value in the first non-empty cell to its right. The
+  section yields one record. `{ label = "Currency" }` reads that cell; a mapped label must occur
+  exactly once in the first column.
+- `{ sheet = "Summary", label = "End Date" }` reads a labelled cell of another sheet, in either
+  layout (for example a statement date used as `as_of` of rows in a table). `[account]` takes the
+  same `sheet` + `label` pair, or an `alias`.
+
+Cells: a number cell becomes a `Decimal` (an integer exactly; a float through its shortest
+text form, rounded half-even to `decimals`, default 6, so no binary noise); a boolean is an
+error. Text cells equal to a `null_values` entry are empty for every field; text numbers use
+`decimal_separator` (`.`) and `thousands_separator` (`,`), and with `negative_brackets = true`
+`(12.50)` is `-12.50`. Date cells are used as dates (time dropped); text dates use the field's
+`date_format`, else `[read] date_format`. Text fields take text cells and, for number cells,
+their digits. Detection opens the workbook read-only and checks `required_sheets`.
+Errors name the sheet, row or label and field, never cell values.
+
+```toml
+[blueprint]
+id = "example-sheet-statement"
+version = 1
+kind = "xlsx"
+source = "example-bank"
+produces = ["transactions", "balances"]
+
+[detect]
+filename_glob = "*.xlsx"
+required_sheets = ["Summary", "Activity"]
+
+[read]
+null_values = ["-"]
+negative_brackets = true
+date_format = "%d/%m/%Y %H:%M:%S"   # for text dates
+
+[account]
+sheet = "Summary"
+label = "Username"
+
+[transactions]
+sheet = "Activity"
+layout = "table"
+header_contains = ["Date", "Type", "Amount"]
+skip_where = { column = "Type", equals = "Total" }
+
+[transactions.fields]
+booking_date = { column = "Date" }
+amount       = { column = "Amount" }
+currency     = { sheet = "Summary", label = "Currency" }
+description  = { column = "Details", optional = true, strip = true }
+
+[balances]
+sheet = "Activity"
+layout = "table"
+header_contains = ["Date", "Balance"]
+take = "last_row"
+
+[balances.fields]
+as_of    = { sheet = "Summary", label = "End Date" }
+balance  = { column = "Balance" }
+currency = { sheet = "Summary", label = "Currency" }
+```
+
+A summary-only workbook uses `layout = "key_value"` with `{ label = "Ending Equity" }` mappings.
 
 ### Detection
 
