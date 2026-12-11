@@ -13,8 +13,10 @@ import pytest
 from bp_samples import write
 from typer.testing import CliRunner
 
+from famfin.adapters.clock import SystemClock
 from famfin.adapters.config_accounts import ConfigAccountResolver
 from famfin.adapters.filestore import FilesystemStore
+from famfin.adapters.ledger_fx import LedgerFxRates
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
 from famfin.app.registry import ParserRegistry
 from famfin.app.reports import ReportService
@@ -311,7 +313,8 @@ def test_deduplicator_stamps_ids(home: Path) -> None:
 def test_report_service_alias_lookup(home: Path) -> None:
     write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
     assert run("import")[0] == 0
-    reports = ReportService(repo(home))
+    ledger = repo(home)
+    reports = ReportService(ledger, LedgerFxRates(ledger), "CHF", SystemClock())
     assert len(reports.positions(account_alias="Broker A")) == 2
     assert len(reports.positions()) == 3
     with pytest.raises(ValueError, match="no account with alias"):
