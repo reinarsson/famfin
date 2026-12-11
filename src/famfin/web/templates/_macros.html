@@ -1,0 +1,17 @@
+{% macro total(money, complete) -%}
+<span class="num">{{ money.amount | money }} {{ money.currency }}</span>{% if not complete %} <span class="incomplete" title="Some amounts have no exchange rate and are not included">incomplete</span>{% endif %}
+{%- endmacro %}
+
+{% macro breakdown(title, mapping, currency, complete) -%}
+<table>
+  <caption>{{ title }}</caption>
+  <thead><tr><th>Name</th><th class="num">Value ({{ currency }})</th></tr></thead>
+  <tbody>
+  {% for key, money in mapping.items() %}
+    <tr><td>{{ key | label }}</td><td class="num">{{ money.amount | money }}{% if not complete %}<span class="incomplete" title="Incomplete total">*</span>{% endif %}</td></tr>
+  {% else %}
+    <tr><td colspan="2" class="empty">Nothing to show</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}

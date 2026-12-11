@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>famfin - {% block title %}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <h1>famfin</h1>
+    <nav>
+      <a href="/"{% if active == "net-worth" %} class="active"{% endif %}>Net worth</a>
+      <a href="/investments"{% if active == "investments" %} class="active"{% endif %}>Investments</a>
+      <a href="/cash"{% if active == "cash" %} class="active"{% endif %}>Cash</a>
+    </nav>
+  </header>
+  <main>
+    <p class="as-of">
+      {% if report.data_as_of %}Data as of <strong>{{ report.data_as_of.isoformat() }}</strong>{% else %}No data imported yet{% endif %}
+      (today is {{ today.isoformat() }}; values in {{ currency }})
+    </p>
+    {% if not report.complete %}
+    <p class="banner incomplete-banner">Incomplete: some amounts have no exchange rate and are not included in the totals.</p>
+    {% endif %}
+    {% if report.stale_accounts %}
+    <p class="banner stale-banner">Stale accounts (latest data more than 7 days old): {{ report.stale_accounts | join(", ") }}</p>
+    {% endif %}
+    {% if report.warnings %}
+    <ul class="banner warnings">
+      {% for warning in report.warnings %}<li>{{ warning }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

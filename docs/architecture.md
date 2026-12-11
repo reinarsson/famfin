@@ -49,7 +49,7 @@ flowchart LR
     web --> db
 
     classDef planned stroke-dasharray: 5 5
-    class banks,cards,payment,fxsrc,receipts,web planned
+    class banks,cards,payment,fxsrc,receipts planned
 ```
 
 ## 2. Hexagonal structure
@@ -58,7 +58,7 @@ flowchart LR
 flowchart TB
     subgraph driving["Driving adapters"]
         cli["CLI (typer)<br/>init · import · batches · show · blueprints"]
-        web["Web UI (FastAPI, 127.0.0.1)<br/>v0.3"]
+        web["Web UI (FastAPI, 127.0.0.1)<br/>serve"]
     end
 
     subgraph app["Application"]
@@ -90,12 +90,12 @@ flowchart TB
     cli --> importsvc
     cli --> approval
     cli --> reports
-    web -.-> reports
+    web --> reports
     app -->|"uses model and ports"| core
     driven -->|implements| ports
 
     classDef planned stroke-dasharray: 5 5
-    class web,camt,processors,fxsrcadapter planned
+    class camt,processors,fxsrcadapter planned
 ```
 
 ## 3. Import flow: `famfin import`
@@ -171,10 +171,10 @@ flowchart LR
     transfers --> categorize["Categorize by rules<br/>v0.4"]
     categorize --> receipts["Match receipts<br/>v0.5"]
     store --> report["ReportService<br/>FX at report time<br/>LedgerFxRates"]
-    report --> ui["Web UI · v0.3<br/>net worth · investments · cash"]
+    report --> ui["Web UI<br/>net worth · investments · cash"]
 
     classDef planned stroke-dasharray: 5 5
-    class transfers,categorize,receipts,ui planned
+    class transfers,categorize,receipts planned
 ```
 
 Deduplication applies to transactions only. Snapshots have a natural identity (account, date,
@@ -502,8 +502,8 @@ classDiagram
         +stale_accounts: list~str~
     }
     class WebApp {
-        <<planned v0.3>>
-        FastAPI on 127.0.0.1
+        <<driving adapter>>
+        FastAPI on 127.0.0.1, read-only
     }
     ImportService --> FileStore
     ImportService --> BlueprintStore

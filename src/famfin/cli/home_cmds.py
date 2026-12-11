@@ -14,6 +14,7 @@ from rich.table import Table
 from famfin.adapters.sqlite_repo import SqliteLedgerRepository
 from famfin.config.loader import FamfinConfig
 from famfin.config.paths import guard_home, home_layout, resolve_home
+from famfin.ports import LedgerError
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ def cli_errors() -> Iterator[None]:
         yield
     except typer.Exit:
         raise
-    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+    except (ValueError, FileNotFoundError, RuntimeError, LedgerError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from None
 
