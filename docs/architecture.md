@@ -245,7 +245,7 @@ classDiagram
         +owner: str
         +currency: str
         +kind: str
-        +share: Decimal
+        +share: Decimal | None
     }
     class ImportBatch {
         +id: str

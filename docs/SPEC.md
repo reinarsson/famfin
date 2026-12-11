@@ -83,7 +83,7 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
   string; it is read through its decimal text (`0.3` is exactly 0.3), never as a binary float.
   Violations fail loading with the file, section and field, never the value. The share is
   configuration, not ledger data: it lives on `Account.share` (None when not joint) and reports
-  take it from the configured accounts; a joint account known only to the ledger counts at 0.5.
+  take it from the configured accounts; a joint account known only to the ledger (share None) counts at the default 0.5, applied by one domain helper used by both the loader and the reports.
 - `famfin.toml` also holds `schema_version`, the config version (currently 1; not the database
   `user_version`). In `other.toml` a source may set
   `category` to `receipts`, `reference_data` (default) or `payment_account`; the other files take
@@ -96,7 +96,7 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - Money(amount: Decimal, currency: str)
 - Source(id, name, category: SourceCategory, country, blueprints)
 - SourceCategory: BANK, CARD, PAYMENT_ACCOUNT, BROKER, RECEIPTS, REFERENCE_DATA
-- Account(id, source_id, alias, owner, currency, kind)
+- Account(id, source_id, alias, owner, currency, kind, share: Decimal | None)
 - Transaction(id, account_id, booking_date, value_date, amount: Money, original_amount: Money | None,
   description, counterparty, reference, fingerprint, category_id, transfer_id, batch_id)
 - BalanceSnapshot(account_id, as_of, balance: Money, batch_id)
@@ -302,9 +302,12 @@ Local web pages, read-only on the ledger.
   - Member view: the member's own accounts at 100% plus joint accounts at their `share`. Every
     amount of a joint account (values, cost, gain, quantity, balances, totals, allocations,
     by-currency and series points) is multiplied by the share in Decimal, without rounding in the
-    service; holdings' share of portfolio is computed within the view. Joint rows are labelled
+    service; a joint holding's quantity is scaled too (price unchanged, so quantity times price
+    still equals value); holdings' share of portfolio is computed within the view. Joint rows are labelled
     "joint" (with the share as a percentage in a member view). The stale, not-included and warning
     lists cover only accounts in the view, and "by owner" appears only in the Household view.
+    A member's net worth series has a point only on dates when an account in that view has a
+    snapshot, so it does not start with zero-total points from other members' earlier data.
 - Net worth: total; by owner; by type (investments = market value of positions; cash = all
   balance snapshots, including cash held at a broker); by currency. Line chart in the base
   currency with a date axis, hover value, change over the selected range; ranges 1M, 3M, YTD,
