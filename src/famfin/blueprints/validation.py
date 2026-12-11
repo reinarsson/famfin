@@ -1,9 +1,3 @@
-"""Blueprint ``[validate]`` checks: make silent misreads loud.
-
-Failures raise ``ValueError`` and never contain values from the file: only counts, record types,
-field names and per-file account keys.
-"""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -16,6 +10,8 @@ from typing import Any
 from famfin.blueprints.model import Blueprint
 from famfin.ports import ParseResult
 
+# Failures name only counts, record types, field names and account keys, never file values;
+# see docs/SPEC.md "Import flow" (Failure).
 _GETTERS: dict[str, dict[str, Callable[[Any], Any]]] = {
     "transactions": {
         "booking_date": lambda r: r.booking_date,
@@ -52,7 +48,6 @@ def _missing(value: Any) -> bool:
 
 
 def _continuity_breaks(result: ParseResult) -> dict[str, int]:
-    """Return account key -> number of balance intervals that do not add up."""
     balances: dict[str, list[Any]] = defaultdict(list)
     last: dict[tuple[str, date], Any] = {}
     for bal in result.balances:
@@ -81,15 +76,6 @@ def _continuity_breaks(result: ParseResult) -> dict[str, int]:
 
 
 def validate_result(blueprint: Blueprint, result: ParseResult) -> None:
-    """Run the blueprint's ``[validate]`` checks against a parse result.
-
-    Args:
-        blueprint: Blueprint whose ``[validate]`` section is applied.
-        result: Parsed records, with per-file account keys.
-
-    Raises:
-        ValueError: If any check fails; the message lists failures without values.
-    """
     rules = blueprint.validation
     records: dict[str, list[Any]] = {
         "transactions": result.transactions,

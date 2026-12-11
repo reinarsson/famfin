@@ -1,5 +1,3 @@
-"""CLI command bodies that work on the famfin home: init and batches list."""
-
 from __future__ import annotations
 
 import shutil
@@ -20,28 +18,18 @@ from famfin.config.paths import guard_home, home_layout, resolve_home
 
 @dataclass(frozen=True)
 class OpenHome:
-    """A resolved, guarded famfin home.
-
-    Args:
-        root: The home directory.
-        layout: Mapping of config, inbox, archive and data to their paths.
-    """
-
     root: Path
     layout: dict[str, Path]
 
     def config(self) -> FamfinConfig:
-        """Load the configuration from ``config/``."""
         return FamfinConfig(self.root)
 
     def repo(self) -> SqliteLedgerRepository:
-        """Open the SQLite repository at ``data/famfin.db``."""
         return SqliteLedgerRepository(self.layout["data"] / "famfin.db")
 
 
 @contextmanager
 def cli_errors() -> Iterator[None]:
-    """Turn expected errors into a one-line message and exit code 1."""
     try:
         yield
     except typer.Exit:
@@ -52,18 +40,12 @@ def cli_errors() -> Iterator[None]:
 
 
 def open_home() -> OpenHome:
-    """Resolve the famfin home and refuse one inside a git working tree.
-
-    Raises:
-        ValueError: If the home is inside a git working tree.
-    """
     root = resolve_home()
     guard_home(root)
     return OpenHome(root=root, layout=home_layout(root))
 
 
 def example_config_dir() -> Path:
-    """Locate the example config: packaged copy first, then the repo's ``config.example/``."""
     packaged = Path(str(resources.files("famfin.config") / "example"))
     if packaged.is_dir():
         return packaged
@@ -71,7 +53,6 @@ def example_config_dir() -> Path:
 
 
 def init_home() -> None:
-    """Create the home layout and copy example config files that are not yet present."""
     with cli_errors():
         home = open_home()
         example = example_config_dir()
@@ -89,7 +70,6 @@ def init_home() -> None:
 
 
 def list_batches() -> None:
-    """Print all import batches, newest first, as a table."""
     with cli_errors():
         batches = open_home().repo().list_batches()
         if not batches:

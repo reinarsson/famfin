@@ -1,9 +1,3 @@
-"""Pydantic model for a versioned export blueprint (format: docs/blueprints.md).
-
-Every model forbids unknown keys and hides input values in validation errors, so a message
-never echoes data from a file.
-"""
-
 from __future__ import annotations
 
 import codecs
@@ -58,6 +52,7 @@ DECIMAL_FIELDS = frozenset(
 #: Simple ElementPath subset: tag names separated by "/", no predicates, wildcards or prefixes.
 PATH_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*(/[A-Za-z_][A-Za-z0-9_.\-]*)*$")
 
+# Unknown keys rejected, input values hidden: errors never echo file data (docs/SPEC.md S5).
 _STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True, frozen=True)
 
 
@@ -231,7 +226,6 @@ class FieldMapping(BaseModel):
 
     @property
     def source_kind(self) -> str:
-        """Which source this mapping uses: column, attribute, path, value or debit_credit."""
         if self.column is not None:
             return "column"
         if self.attribute is not None:
@@ -312,36 +306,29 @@ class Blueprint(BaseModel):
 
     @property
     def id(self) -> str:
-        """Blueprint format id."""
         return self.blueprint.id
 
     @property
     def version(self) -> int:
-        """Blueprint version number."""
         return self.blueprint.version
 
     @property
     def kind(self) -> str:
-        """File kind: 'delimited' or 'xml'."""
         return self.blueprint.kind
 
     @property
     def status(self) -> str:
-        """Approval status: 'draft' or 'approved'."""
         return self.blueprint.status
 
     @property
     def read_options(self) -> Read:
-        """The ``[read]`` section, or its defaults when absent."""
         return self.read or Read()
 
     def section(self, record_type: RecordType) -> Section | None:
-        """Return the section for *record_type* ('transactions', 'balances', 'positions')."""
         found: Section | None = getattr(self, record_type)
         return found
 
     def sections(self) -> list[tuple[RecordType, Section]]:
-        """Return the sections present, in ``produces`` order."""
         out: list[tuple[RecordType, Section]] = []
         for name in self.blueprint.produces:
             sec = self.section(name)

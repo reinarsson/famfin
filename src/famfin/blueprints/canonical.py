@@ -1,26 +1,3 @@
-"""Canonical serialization of a ParseResult: the content of ``expected.json``.
-
-The output is deterministic and safe to store: account identifiers are masked, Decimals are
-strings (``format(d, "f")``, trailing zeros kept as parsed), dates are ISO 8601, rows are sorted.
-
-Shape::
-
-    {
-      "accounts":     [{"key": "acct-1", "identifier": "****567"}  # or {"key", "alias"}
-                       ...],                                       # sorted by key
-      "transactions": [{"account", "booking_date", "value_date", "amount", "currency",
-                        "original_amount", "original_currency", "description",
-                        "counterparty", "reference"}, ...],
-      "balances":     [{"account", "as_of", "balance", "currency"}, ...],
-      "positions":    [{"account", "as_of", "symbol", "isin", "asset_class", "currency",
-                        "quantity", "price", "market_value", "cost_basis"}, ...],
-      "warnings":     ["..."]
-    }
-
-``account`` is the per-file key (``acct-1`` ...). Rows are sorted by their values in the field
-order above (text comparison). Missing optional values are ``null``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -31,8 +8,8 @@ from famfin.domain.money import Money
 from famfin.ports import ParseResult
 
 
+# Raw account identifiers never appear in output. See docs/SPEC.md S5.
 def mask(identifier: str) -> str:
-    """Mask an account identifier: ``****`` plus its last 3 characters (none if 3 or fewer)."""
     return "****" + (identifier[-3:] if len(identifier) > 3 else "")
 
 
@@ -53,15 +30,6 @@ def _sorted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def to_canonical(result: ParseResult) -> dict[str, Any]:
-    """Convert a ParseResult to its canonical, JSON-serializable form.
-
-    Args:
-        result: Parser output with per-file account keys.
-
-    Returns:
-        A dict with ``accounts``, ``transactions``, ``balances``, ``positions`` and ``warnings``
-        (shape in the module docstring). Raw account identifiers never appear.
-    """
     accounts: list[dict[str, Any]] = [
         {"key": key, "identifier": mask(ident)} for key, ident in result.account_identifiers.items()
     ] + [{"key": key, "alias": alias} for key, alias in result.account_aliases.items()]
@@ -116,5 +84,4 @@ def to_canonical(result: ParseResult) -> dict[str, Any]:
 
 
 def to_json(result: ParseResult) -> str:
-    """Return the canonical form as stable, indented JSON ending with a newline."""
     return json.dumps(to_canonical(result), indent=2, ensure_ascii=False) + "\n"

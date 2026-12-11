@@ -1,10 +1,3 @@
-"""SQLAlchemy Core table definitions for the famfin SQLite ledger.
-
-Every table lives on one ``MetaData``. Dates are stored as ISO ``TEXT``; money amounts and
-quantities use ``DecimalText`` so they are never floats. Table and column names match schema
-version 1, so databases created by earlier releases open unchanged.
-"""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -26,29 +19,12 @@ from sqlalchemy.types import TypeDecorator
 SCHEMA_VERSION = 1
 
 
+# Stored as TEXT for an exact Decimal round trip; floats are rejected. See docs/SPEC.md "Storage".
 class DecimalText(TypeDecorator[Decimal]):
-    """A ``Decimal`` stored as exact TEXT in SQLite.
-
-    Round-trips every digit (trailing zeros included) and rejects ``float`` and every other
-    non-``Decimal`` value, so binary floating point never reaches the database.
-    """
-
     impl = Text
     cache_ok = True
 
     def process_bind_param(self, value: Any, dialect: Dialect) -> str | None:
-        """Convert a ``Decimal`` to its exact text form.
-
-        Args:
-            value: The Python value to store, or None.
-            dialect: The active dialect (unused).
-
-        Returns:
-            The decimal as text, or None for NULL.
-
-        Raises:
-            TypeError: If *value* is not a ``Decimal`` (floats and ints are rejected).
-        """
         if value is None:
             return None
         if not isinstance(value, Decimal):
@@ -56,15 +32,6 @@ class DecimalText(TypeDecorator[Decimal]):
         return str(value)
 
     def process_result_value(self, value: Any, dialect: Dialect) -> Decimal | None:
-        """Convert stored text back to a ``Decimal``.
-
-        Args:
-            value: The stored text, or None.
-            dialect: The active dialect (unused).
-
-        Returns:
-            The exact ``Decimal``, or None for NULL.
-        """
         return None if value is None else Decimal(value)
 
 

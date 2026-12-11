@@ -1,9 +1,3 @@
-"""Golden tests: sanitized samples in private/fixtures parse to the approved expected.json.
-
-Skipped when ``private/`` is absent (CI) or no blueprint has both a sample and an
-``expected.json`` yet.
-"""
-
 from __future__ import annotations
 
 import json

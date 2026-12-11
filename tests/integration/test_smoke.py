@@ -1,5 +1,3 @@
-"""Smoke tests: all packages import cleanly and the CLI help works."""
-
 import importlib
 
 import pytest
@@ -37,12 +35,10 @@ PACKAGES = [
 
 @pytest.mark.parametrize("package", PACKAGES)
 def test_package_importable(package: str) -> None:
-    """All famfin packages must import without error."""
     importlib.import_module(package)
 
 
 def test_famfin_help() -> None:
-    """famfin --help must exit 0 and mention the app name."""
     runner = CliRunner()
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
@@ -50,7 +46,6 @@ def test_famfin_help() -> None:
 
 
 def test_famfin_subcommand_help() -> None:
-    """Every sub-app must respond to --help."""
     runner = CliRunner()
     for sub in ("batches", "show", "blueprints"):
         result = runner.invoke(app, [sub, "--help"])

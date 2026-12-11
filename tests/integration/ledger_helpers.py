@@ -1,5 +1,3 @@
-"""Shared fictional records and helpers for the ledger store tests."""
-
 from __future__ import annotations
 
 import sqlite3

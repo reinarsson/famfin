@@ -1,5 +1,3 @@
-"""End-to-end import: CLI, service, dedup, archive, masking and approve (fictional data only)."""
-
 from __future__ import annotations
 
 import json
@@ -32,6 +30,7 @@ from famfin.domain.masking import mask_file_name
 from famfin.domain.money import Money
 from famfin.ports import ParseResult
 
+# Fictional data only; see docs/SPEC.md S3 and S5.
 runner = CliRunner()
 
 FAMFIN_TOML = """\
@@ -80,7 +79,6 @@ HEADER = "Date;Text;Debit;Credit;Balance;Reference;Value date;Account\n"
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fictional famfin home with both example blueprints and sources configured."""
     root = tmp_path / "home"
     bdir = tmp_path / "blueprints"
     bdir.mkdir()

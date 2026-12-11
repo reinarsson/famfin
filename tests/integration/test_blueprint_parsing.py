@@ -1,5 +1,4 @@
-"""Docs examples parsed end to end into canonical rows (expected values derived by hand)."""
-
+# Docs examples parsed end to end; expected values are derived by hand from fictional data.
 import json
 from pathlib import Path
 

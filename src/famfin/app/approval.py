@@ -1,5 +1,3 @@
-"""ApprovalService: approve a blueprint from its fixture sample."""
-
 from __future__ import annotations
 
 import contextlib
@@ -14,43 +12,15 @@ from famfin.blueprints.model import Blueprint
 _STATUS_LINE = re.compile(r'^(status\s*=\s*)"draft"', re.MULTILINE)
 
 
-class ApprovalError(ValueError):
-    """A blueprint cannot be approved; the message is a safe one-line reason."""
+# The message is a safe one-line reason without file data; see docs/SPEC.md S5.
+class ApprovalError(ValueError): ...
 
 
 class ApprovalService:
-    """Writes the golden ``expected.json`` and flips a blueprint from draft to approved.
-
-    Args:
-        registry: Parsers used to read the sample.
-    """
-
     def __init__(self, registry: ParserRegistry) -> None:
-        """Keep the parser registry.
-
-        Args:
-            registry: Parsers used to read the sample.
-        """
         self._registry = registry
 
     def approve(self, blueprint: Blueprint, toml_path: Path, sample: Path) -> Path:
-        """Approve *blueprint*: parse *sample*, write ``expected.json`` and set the status.
-
-        Both files are written to temporary names and renamed; the status is flipped last, and
-        ``expected.json`` is removed again if that fails.
-
-        Args:
-            blueprint: The blueprint to approve.
-            toml_path: Its TOML file.
-            sample: The fixture sample; ``expected.json`` goes next to it.
-
-        Returns:
-            The path of the written ``expected.json``.
-
-        Raises:
-            ApprovalError: If already approved, ``expected.json`` exists, the status line is
-                missing, the sample does not parse, or a file cannot be written.
-        """
         ref = f"{blueprint.id}@{blueprint.version}"
         if blueprint.status == "approved":
             raise ApprovalError(f"{ref} is already approved")
