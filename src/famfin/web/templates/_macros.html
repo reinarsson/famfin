@@ -17,5 +17,5 @@
 {%- endmacro %}
 
 {% macro joint_label(row) -%}
-{% if row.owner == "joint" %} <span class="joint">joint{% if row.account_share is not none %} {{ row.account_share | percent }}{% endif %}</span>{% endif %}
+{% if row.owner == JOINT_OWNER %} <span class="joint">joint{% if row.account_share is not none %} {{ row.account_share | percent }}{% endif %}</span>{% endif %}
 {%- endmacro %}

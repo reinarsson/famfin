@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Protocol
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.templating import Jinja2Templates
 
 from famfin.app.report_models import CashView, Holdings, NetWorth, NetWorthPoint
@@ -45,7 +45,6 @@ def get_base_currency(request: Request) -> str:
 
 
 UNKNOWN_MEMBER_DETAIL = "unknown household member"
-NOT_FOUND = 404
 
 
 # The input is never echoed back (docs/SPEC.md S5); absent means the household view.
@@ -54,7 +53,7 @@ def get_member(request: Request, member: Annotated[str | None, Query()] = None) 
         return None
     members: tuple[str, ...] = request.app.state.members
     if member not in members:
-        raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MEMBER_DETAIL)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=UNKNOWN_MEMBER_DETAIL)
     return member
 
 
