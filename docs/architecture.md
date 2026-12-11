@@ -245,6 +245,7 @@ classDiagram
         +owner: str
         +currency: str
         +kind: str
+        +share: Decimal | None
     }
     class ImportBatch {
         +id: str
@@ -458,10 +459,10 @@ classDiagram
     class ReportService {
         +positions(as_of, account_alias) list~PositionSnapshot~
         +account_aliases() dict
-        +net_worth(as_of) NetWorth
-        +net_worth_series(start, end) list~NetWorthPoint~
-        +holdings(as_of) Holdings
-        +cash(as_of) CashView
+        +net_worth(as_of, member) NetWorth
+        +net_worth_series(start, end, member) list~NetWorthPoint~
+        +holdings(as_of, member) Holdings
+        +cash(as_of, member) CashView
     }
     class NetWorth {
         <<value object>>

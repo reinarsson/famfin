@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 import tomllib
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from famfin.domain.model import Account, Source, SourceCategory
+from famfin.domain.model import JOINT_OWNER, Account, Source, SourceCategory, joint_share
 
 _STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True)
 _CURRENCY = r"^[A-Z]{3}$"
@@ -60,6 +61,24 @@ class _AccountToml(BaseModel):
     currency: str = Field(pattern=_CURRENCY)
     match: str = Field(min_length=1)
     kind: str | None = None
+    share: Decimal | None = None
+
+    # A TOML number is read through its text (0.3 means exactly 0.3, never a binary float); a
+    # string is accepted too. Booleans and non-finite values are rejected. See docs/SPEC.md.
+    @field_validator("share", mode="before")
+    @classmethod
+    def _share_from_text(cls, value: object) -> Decimal | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            raise ValueError("must be a number or a decimal string")
+        try:
+            share = Decimal(str(value))
+        except InvalidOperation:
+            raise ValueError("must be a number or a decimal string") from None
+        if not share.is_finite() or not Decimal(0) < share <= Decimal(1):
+            raise ValueError("must be greater than 0 and at most 1")
+        return share
 
 
 class _SourceToml(BaseModel):
@@ -107,6 +126,8 @@ class FamfinConfig:
             raise ConfigError("famfin.toml: [root] schema_version: unsupported version")
         self._base_currency = main.base_currency
         self._members = tuple(main.household.members)
+        if JOINT_OWNER in self._members:
+            raise ConfigError("famfin.toml: [household] members: 'joint' is a reserved name")
         self._blueprint_dirs = [
             (config_dir / d).resolve() if not Path(d).is_absolute() else Path(d)
             for d in main.blueprint_dirs
@@ -135,8 +156,12 @@ class FamfinConfig:
             accounts: list[Account] = []
             for index, acc in enumerate(model.accounts):
                 where = f"{file}: [{source_id}] accounts.{index}"
-                if acc.owner not in self._members:
-                    raise ConfigError(f"{where}.owner: not listed in household.members")
+                if acc.owner != JOINT_OWNER and acc.owner not in self._members:
+                    raise ConfigError(
+                        f"{where}.owner: not listed in household.members and not 'joint'"
+                    )
+                if acc.share is not None and acc.owner != JOINT_OWNER:
+                    raise ConfigError(f"{where}.share: only allowed when owner is 'joint'")
                 slug = _slug(acc.alias)
                 if not slug:
                     raise ConfigError(f"{where}.alias: must contain letters or digits")
@@ -157,6 +182,7 @@ class FamfinConfig:
                         owner=acc.owner,
                         currency=acc.currency,
                         kind=acc.kind or _KIND_BY_CATEGORY.get(category, "other"),
+                        share=self._share(acc),
                     )
                 )
                 self._match[account_id] = acc.match
@@ -171,6 +197,12 @@ class FamfinConfig:
                     blueprints=tuple(model.blueprints),
                 )
             )
+
+    @staticmethod
+    def _share(acc: _AccountToml) -> Decimal | None:
+        if acc.owner != JOINT_OWNER:
+            return None
+        return joint_share(acc.share)
 
     @staticmethod
     def _category(

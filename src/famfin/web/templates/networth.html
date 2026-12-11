@@ -17,12 +17,12 @@
     {% endfor %}
   </div>
   <p id="change" class="change" aria-live="polite"></p>
-  <div class="chart-box"><canvas id="networth-chart" data-series-url="/api/v1/net-worth/series" data-currency="{{ currency }}" data-range="{{ default_range.value }}"></canvas></div>
+  <div class="chart-box"><canvas id="networth-chart" data-series-url="/api/v1/net-worth/series" data-member="{{ member or "" }}" data-currency="{{ currency }}" data-range="{{ default_range.value }}"></canvas></div>
   <noscript><p class="note">The chart needs JavaScript (served from this machine only).</p></noscript>
 </section>
 
 <section class="tables">
-  {{ breakdown("By owner", report.by_owner, currency, report.complete) }}
+  {% if not member %}{{ breakdown("By owner", report.by_owner, currency, report.complete) }}{% endif %}
   {{ breakdown("By type", report.by_type, currency, report.complete) }}
   {{ breakdown("By currency", report.by_currency, currency, report.complete) }}
 </section>

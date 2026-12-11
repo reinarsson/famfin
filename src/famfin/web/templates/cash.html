@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import total %}
+{% from "_macros.html" import total, joint_label %}
 {% block title %}Cash{% endblock %}
 {% block content %}
 <section class="headline">
@@ -17,7 +17,7 @@
   <tbody>
   {% for row in report.rows %}
     <tr>
-      <td>{{ row.account_alias }}</td>
+      <td>{{ row.account_alias }}{{ joint_label(row) }}</td>
       <td>{{ row.currency }}</td>
       <td>{{ row.as_of.isoformat() }}</td>
       <td class="num">{{ row.balance.native.amount | money }}</td>

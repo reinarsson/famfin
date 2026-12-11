@@ -22,7 +22,12 @@ def run_serve(port: int) -> None:
             repo, LedgerFxRates(repo), config.base_currency, SystemClock(), config.accounts
         )
         app = create_app(
-            reports, SystemClock(), config.base_currency, port=port, on_shutdown=repo.close
+            reports,
+            SystemClock(),
+            config.base_currency,
+            members=config.members,
+            port=port,
+            on_shutdown=repo.close,
         )
     typer.echo(f"famfin dashboard at http://{SERVE_HOST}:{port}/ (Ctrl+C to stop)")
     uvicorn.run(app, host=SERVE_HOST, port=port)

@@ -74,9 +74,16 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
   data). `famfin init` creates the home and copies `config.example/`; it never overwrites.
 - Each category file holds one table per source, keyed by an owner-chosen id:
   `name`, `country`, `blueprints` (format ids this source exports in), and `[[<id>.accounts]]` with
-  `alias`, `owner` (must be in `household.members`), `currency` and `match` (the identifier suffix
-  that links rows in an export to this account). An account may set `kind` (free text; defaults
+  `alias`, `owner` (a member of `household.members`, or `joint`), `currency` and `match` (the
+  identifier suffix that links rows in an export to this account). An account may set `kind` (free text; defaults
   by category). The account id is `<source id>-<alias slug>` and must be unique across all sources.
+- Joint accounts: `owner = "joint"` marks an account shared by the household; `joint` cannot be a
+  member name. A joint account may set `share`, the fraction of it counted in each member's view:
+  0 < share <= 1, default 0.5, allowed only on joint accounts. `share` is a TOML number or a
+  string; it is read through its decimal text (`0.3` is exactly 0.3), never as a binary float.
+  Violations fail loading with the file, section and field, never the value. The share is
+  configuration, not ledger data: it lives on `Account.share` (None when not joint) and reports
+  take it from the configured accounts; a joint account known only to the ledger (share None) counts at the default 0.5, applied by one domain helper used by both the loader and the reports.
 - `famfin.toml` also holds `schema_version`, the config version (currently 1; not the database
   `user_version`). In `other.toml` a source may set
   `category` to `receipts`, `reference_data` (default) or `payment_account`; the other files take
@@ -89,7 +96,7 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
 - Money(amount: Decimal, currency: str)
 - Source(id, name, category: SourceCategory, country, blueprints)
 - SourceCategory: BANK, CARD, PAYMENT_ACCOUNT, BROKER, RECEIPTS, REFERENCE_DATA
-- Account(id, source_id, alias, owner, currency, kind)
+- Account(id, source_id, alias, owner, currency, kind, share: Decimal | None)
 - Transaction(id, account_id, booking_date, value_date, amount: Money, original_amount: Money | None,
   description, counterparty, reference, fingerprint, category_id, transfer_id, batch_id)
 - BalanceSnapshot(account_id, as_of, balance: Money, batch_id)
@@ -287,6 +294,20 @@ Local web pages, read-only on the ledger.
   latest snapshot date shown) and flags accounts whose latest snapshot is more than 7 days older
   than the date shown (today by default, from the injected Clock). Accounts are shown by alias; identifiers only
   masked (S5).
+- Person selector: every page has a Household view (default) and one view per member, chosen with
+  the query parameter `?member=<name>` (plain links in the header, no script needed; nav links and
+  the chart's call to `/api/v1/net-worth/series?range=..&member=..` keep it). An unknown member
+  gets 404 with a fixed message that does not echo the input.
+  - Household view: every account once at 100%, whatever its owner.
+  - Member view: the member's own accounts at 100% plus joint accounts at their `share`. Every
+    amount of a joint account (values, cost, gain, quantity, balances, totals, allocations,
+    by-currency and series points) is multiplied by the share in Decimal, without rounding in the
+    service; a joint holding's quantity is scaled too (price unchanged, so quantity times price
+    still equals value); holdings' share of portfolio is computed within the view. Joint rows are labelled
+    "joint" (with the share as a percentage in a member view). The stale, not-included and warning
+    lists cover only accounts in the view, and "by owner" appears only in the Household view.
+    A member's net worth series has a point only on dates when an account in that view has a
+    snapshot, so it does not start with zero-total points from other members' earlier data.
 - Net worth: total; by owner; by type (investments = market value of positions; cash = all
   balance snapshots, including cash held at a broker); by currency. Line chart in the base
   currency with a date axis, hover value, change over the selected range; ranges 1M, 3M, YTD,
