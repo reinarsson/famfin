@@ -329,3 +329,125 @@ def test_model_xlsx_default_thousands_separator_is_comma_unless_set(tmp_path: Pa
         load(tmp_path / "b2", "example-sheet-statement", toml).read_options.thousands_separator
         == ""
     )
+
+
+def rewrite_member(path: Path, member: str, change: Any) -> None:
+    import zipfile
+
+    with zipfile.ZipFile(path) as source:
+        items = [(info, source.read(info.filename)) for info in source.infolist()]
+    with zipfile.ZipFile(path, "w") as target:
+        for info, data in items:
+            target.writestr(info, change(data) if info.filename == member else data)
+
+
+def test_model_comma_decimal_separator_drops_default_thousands_separator(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace(
+        'null_values = ["-"]', 'null_values = ["-"]\ndecimal_separator = ","'
+    )
+    blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
+    assert blueprint.read_options.thousands_separator == ""
+    activity = [ACTIVITY_HEADER, ["01/12/2026 10:00:00", "Fee", "x", "1,50", None, "2,25"]]
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", activity=activity), blueprint)
+    assert result.transactions[0].amount.amount == Decimal("1.50")
+
+
+def test_model_equal_explicit_separators_are_rejected(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace(
+        'null_values = ["-"]',
+        'null_values = ["-"]\ndecimal_separator = ","\nthousands_separator = ","',
+    )
+    assert "must differ" in errors_for(tmp_path, toml)
+
+
+def test_parse_stale_stored_dimension_does_not_truncate_rows(tmp_path: Path, bp: Any) -> None:
+    path = statement(tmp_path / "in.xlsx")
+
+    def shrink(data: bytes) -> bytes:
+        import re
+
+        return re.sub(rb'<dimension ref="[^"]*"', b'<dimension ref="A1"', data)
+
+    rewrite_member(path, "xl/worksheets/sheet2.xml", shrink)
+    assert len(XlsxParser().parse(path, bp).transactions) == 2
+
+
+def test_parse_numeric_cells_in_text_fields_and_account_identifier(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace('reference    = { column = "Ref", optional = true }', "")
+    toml = toml.replace(
+        'description  = { column = "Details", optional = true, strip = true }',
+        'description  = { column = "Details", optional = true, strip = true }\n'
+        'reference    = { column = "Ref", optional = true }',
+    )
+    blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
+    rows = [
+        ACTIVITY_HEADER,
+        ["01/12/2026 10:00:00", "Fee", "x", 1, 12345678.0, 1],
+        ["02/12/2026 10:00:00", "Fee", "x", 1, 1.5, 1],
+        ["03/12/2026 10:00:00", "Fee", "x", 1, 7, 1],
+    ]
+    result = XlsxParser().parse(
+        statement(tmp_path / "in.xlsx", summary=summary_rows(Username=87654321.0), activity=rows),
+        blueprint,
+    )
+    assert [t.reference for t in result.transactions] == ["12345678", "1.5", "7"]
+    assert result.account_identifiers == {"acct-1": "87654321"}
+
+
+def test_label_lookup_takes_next_non_empty_cell_to_the_right(tmp_path: Path) -> None:
+    blueprint = load(tmp_path / "bps", "example-sheet-summary", KEY_VALUE_TOML)
+    summary = summary_rows(**{"Ending Equity": None})
+    summary[-1] = ["Ending Equity", None, "", 42]
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx", summary=summary), blueprint)
+    assert result.balances[0].balance.amount == Decimal(42)
+
+
+def test_label_without_value_is_error_naming_label_or_none_when_optional(tmp_path: Path) -> None:
+    blueprint = load(tmp_path / "bps", "example-sheet-summary", KEY_VALUE_TOML)
+    summary = summary_rows(**{"Ending Equity": None})
+    with pytest.raises(ValueError, match="label 'Ending Equity' has no value"):
+        XlsxParser().parse(statement(tmp_path / "in.xlsx", summary=summary), blueprint)
+    optional = KEY_VALUE_TOML.replace(
+        '{ label = "Ending Equity" }', '{ label = "Ending Equity", optional = true }'
+    )
+    relaxed = load(tmp_path / "b2", "example-sheet-summary", optional)
+    with pytest.raises(ValueError, match="balance: required value is missing"):
+        XlsxParser().parse(statement(tmp_path / "in2.xlsx", summary=summary), relaxed)
+
+
+def test_optional_label_missing_gives_none_but_required_or_duplicate_fails(tmp_path: Path) -> None:
+    toml = STATEMENT_TOML.replace(
+        'reference    = { column = "Ref", optional = true }',
+        'reference    = { sheet = "Summary", label = "Memo", optional = true }',
+    )
+    blueprint = load(tmp_path / "bps", "example-sheet-statement", toml)
+    result = XlsxParser().parse(statement(tmp_path / "in.xlsx"), blueprint)
+    assert result.transactions[0].reference is None
+    duplicated = [*summary_rows(), ["Memo", "a"], ["Memo", "b"]]
+    with pytest.raises(ValueError, match="label 'Memo' occurs more than once"):
+        XlsxParser().parse(statement(tmp_path / "d.xlsx", summary=duplicated), blueprint)
+    required = toml.replace(", optional = true }", " }")
+    strict = load(tmp_path / "b3", "example-sheet-statement", required)
+    with pytest.raises(ValueError, match="sheet 'Summary': label 'Memo' not found"):
+        XlsxParser().parse(statement(tmp_path / "r.xlsx"), strict)
+
+
+def test_parse_truncated_sheet_xml_gives_clean_error(tmp_path: Path, bp: Any) -> None:
+    path = statement(tmp_path / "in.xlsx")
+    rewrite_member(path, "xl/worksheets/sheet2.xml", lambda data: data[: len(data) // 2])
+    with pytest.raises(ValueError, match="not a readable xlsx workbook") as caught:
+        XlsxParser().parse(path, bp)
+    assert "example-sheet-statement@1" in str(caught.value)
+    result = runner.invoke(
+        app,
+        [
+            "blueprints",
+            "test",
+            "example-sheet-statement",
+            "--dir",
+            str(bp_dir(tmp_path)),
+            "--file",
+            str(path),
+        ],
+    )
+    assert result.exit_code == 1 and "not a readable xlsx workbook" in result.output

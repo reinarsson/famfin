@@ -386,7 +386,11 @@ class Blueprint(BaseModel):
     def read_options(self) -> Read:
         opts = self.read or Read()
         if self.kind == "xlsx" and "thousands_separator" not in opts.model_fields_set:
-            return opts.model_copy(update={"thousands_separator": XLSX_DEFAULT_THOUSANDS})
+            # A comma decimal separator leaves no default thousands separator (docs/blueprints.md).
+            default = (
+                "" if opts.decimal_separator == XLSX_DEFAULT_THOUSANDS else XLSX_DEFAULT_THOUSANDS
+            )
+            return Read.model_validate({**opts.model_dump(), "thousands_separator": default})
         return opts
 
     def section(self, record_type: RecordType) -> Section | None:

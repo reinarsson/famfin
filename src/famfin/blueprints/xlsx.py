@@ -88,6 +88,10 @@ def _blank(cell: Any) -> bool:
     return cell is None or (isinstance(cell, str) and cell.strip() == "")
 
 
+class LabelNotFound(ValueError):
+    """A mapped label is absent from its sheet; optional mappings tolerate this."""
+
+
 class _Sheets:
     """Row cache and label index for the sheets of one open workbook."""
 
@@ -101,8 +105,12 @@ class _Sheets:
         if sheet not in self._rows:
             if sheet not in self._workbook.sheetnames:
                 raise ValueError(f"{self._label}: sheet {sheet!r} not found in the workbook")
-            worksheet = self._workbook[sheet]
-            self._rows[sheet] = list(worksheet.iter_rows(min_row=1, values_only=True))
+            try:
+                worksheet = self._workbook[sheet]
+                worksheet.reset_dimensions()  # stored dimensions may be stale or wrong
+                self._rows[sheet] = list(worksheet.iter_rows(min_row=1, values_only=True))
+            except Exception:  # parsing is lazy; a damaged sheet must not leak parser details
+                raise WorkbookRefused("file is not a readable xlsx workbook") from None
         return self._rows[sheet]
 
     def labelled(self, sheet: str, label: str) -> Any:
@@ -117,7 +125,7 @@ class _Sheets:
             self._labels[sheet] = index
         found = self._labels[sheet].get(label, [])
         if not found:
-            raise ValueError(f"{self._label}: sheet {sheet!r}: label {label!r} not found")
+            raise LabelNotFound(f"{self._label}: sheet {sheet!r}: label {label!r} not found")
         if len(found) > 1:
             raise ValueError(
                 f"{self._label}: sheet {sheet!r}: label {label!r} occurs more than once"
@@ -169,9 +177,18 @@ def convert_cell(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) 
 def _convert_other(field_name: str, mapping: FieldMapping, cell: Any, opts: Read) -> Any:
     if isinstance(cell, int | float) and field_name not in DATE_FIELDS:
         # A number in a text field (an identifier typed as a number): keep digits, no float noise.
-        text = str(cell) if isinstance(cell, int) else format(_quantize(cell, opts.decimals), "f")
+        text = _number_text(cell, opts.decimals)
         return convert(field_name, mapping, clean(mapping, text))
     raise FieldError("cell type does not fit the field")
+
+
+def _number_text(cell: int | float, decimals: int) -> str:
+    if isinstance(cell, int):
+        return str(cell)
+    number = _quantize(cell, decimals)
+    if number == number.to_integral_value():
+        return str(int(number))
+    return format(number.normalize(), "f")
 
 
 def _skipped(cond: Condition | None, index: dict[str, int], row: Row) -> bool:
@@ -187,7 +204,13 @@ def _skipped(cond: Condition | None, index: dict[str, int], row: Row) -> bool:
 def _identifier(cell: Any, opts: Read) -> str:
     if isinstance(cell, bool) or cell is None:
         return ""
-    text = cell.strip() if isinstance(cell, str) else str(cell)
+    if isinstance(cell, int | float):
+        try:
+            text = _number_text(cell, opts.decimals)
+        except FieldError:
+            return ""
+    else:
+        text = str(cell).strip()
     return "" if text in opts.null_values else text
 
 
@@ -328,14 +351,26 @@ def convert_cell_for(
 ) -> Any:
     """Resolve the mapped cell (own row, own label or another sheet's label) and convert it."""
     try:
-        match mapping.source_kind:
-            case "value":
-                return convert_cell(field_name, mapping, mapping.value, opts)
-            case "sheet_label":
+        if mapping.source_kind == "value":
+            return convert_cell(field_name, mapping, mapping.value, opts)
+        try:
+            if mapping.source_kind == "sheet_label":
                 assert mapping.sheet is not None and mapping.label is not None
                 cell = sheets.labelled(mapping.sheet, mapping.label)
-            case _:
+            else:
                 cell = lookup(mapping)
+        except LabelNotFound:
+            if not mapping.optional:
+                raise
+            cell = None
+        if (
+            mapping.label is not None
+            and _blank(cell)
+            and not mapping.optional
+            and (mapping.default is None)
+        ):
+            where = mapping.sheet or "this sheet"
+            raise ValueError(f"sheet {where!r}: label {mapping.label!r} has no value")
         return convert_cell(field_name, mapping, cell, opts)
     except FieldError as exc:
         raise FieldError(f"field {field_name}: {exc}") from None
