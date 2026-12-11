@@ -54,11 +54,11 @@ def test_read_section_validation(bdir: Path, old: str, new: str, expected: str |
         ('required_paths = ["Statements/Statement"]', 'required_paths = ["//Statement"]'),
         ('records = "Positions/Position"', 'records = "Positions/*"'),
         (
-            'attribute = "accountId"\n\n[positions]',
-            'attribute = "accountId"\ncontainer = "A"\n\n[positions]',
+            'attribute = "account"\n\n[positions]',
+            'attribute = "account"\ncontainer = "A"\n\n[positions]',
         ),
         ('{ attribute = "symbol" }', '{ path = "Child[@a]" }'),
-        ('equals = "BASE_SUMMARY"', 'equals = "BASE_SUMMARY", path = "x y"'),
+        ('equals = "TOTAL"', 'equals = "TOTAL", path = "x y"'),
         ('root_element = "Report"', 'root_element = "Rep ort"'),
     ],
 )

@@ -65,13 +65,13 @@ blueprints = ["example-broker-xml"]
 alias = "Broker A"
 owner = "ann"
 currency = "USD"
-match = "567"
+match = "234"
 
 [[example-broker.accounts]]
 alias = "Broker B"
 owner = "ann"
 currency = "CHF"
-match = "321"
+match = "654"
 """
 
 HEADER = "Date;Text;Debit;Credit;Balance;Reference;Value date;Account\n"
@@ -118,7 +118,7 @@ def test_broker_import_then_show_positions(home: Path) -> None:
     assert "positions=3" in out and "balances=2" in out
     assert not (home / "inbox" / "report.xml").exists()
     assert (home / "archive" / "example-broker" / "2024" / "report.xml").is_file()
-    assert "U1234567" not in out
+    assert "ACC-0001234" not in out
 
     code, out = run("show", "positions")
     assert code == 0, out
@@ -464,7 +464,8 @@ def test_declared_source_is_preferred_among_candidates(home: Path) -> None:
     write(home / "inbox", "again.xml", bp_samples.BROKER_XML.replace("20240329", "20240330"))
     code, out = run("import")
     assert code == 1
-    assert "matches no single configured account" in out and "U1234567" not in out
+    assert "matches no single configured account" in out and "ACC-0001234" not in out
+    assert "****234" in out
 
 
 def test_blueprint_not_listed_by_any_source_fails(home: Path) -> None:
@@ -477,22 +478,19 @@ def test_blueprint_not_listed_by_any_source_fails(home: Path) -> None:
 
 
 def test_duplicate_position_rows_fail_the_file(home: Path) -> None:
-    line = (
-        '<Position symbol="ABC" assetCategory="STK" currency="USD"'
-        ' position="1" markPrice="2" positionValue="2"/>'
-    )
+    line = '<Position symbol="ABC" category="STK" currency="USD" quantity="1" price="2" value="2"/>'
     xml = bp_samples.BROKER_XML.replace("<Positions>", "<Positions>" + line + line, 1)
     write(home / "inbox", "dup.xml", xml)
     code, out = run("import")
     assert code == 1
     assert "duplicate position rows for ABC (USD) as of 2024-03-29" in out
-    assert "U1234567" not in out
+    assert "ACC-0001234" not in out
     assert (home / "inbox" / "dup.xml").is_file()
     assert repo(home).list_batches() == []
 
 
 def test_duplicate_balance_rows_fail_the_file(home: Path) -> None:
-    cash = '<CashLine currency="USD" endingCash="5"/>'
+    cash = '<CashLine currency="USD" amount="5"/>'
     xml = bp_samples.BROKER_XML.replace("<Cash>", "<Cash>" + cash, 1)
     write(home / "inbox", "dup.xml", xml)
     code, out = run("import")
@@ -537,21 +535,20 @@ def test_show_positions_uses_latest_snapshot_on_or_before_date(home: Path) -> No
 def _one_account_report(*positions: str) -> str:
     return (
         "<Report><Statements>"
-        '<Statement accountId="U1234567" toDate="20240329"><Positions>'
+        '<Statement account="ACC-0001234" date="20240329"><Positions>'
         + "".join(positions)
-        + '</Positions><Cash><CashLine currency="USD" endingCash="1"/></Cash>'
+        + '</Positions><Cash><CashLine currency="USD" amount="1"/></Cash>'
         "</Statement></Statements></Report>"
     )
 
 
 def test_snapshot_reimport_drops_removed_positions(home: Path) -> None:
     abc = (
-        '<Position symbol="ABC" assetCategory="STK" currency="USD"'
-        ' position="10" markPrice="12.5" positionValue="125"/>'
+        '<Position symbol="ABC" category="STK" currency="USD"'
+        ' quantity="10" price="12.5" value="125"/>'
     )
     xyz = (
-        '<Position symbol="XYZ" assetCategory="STK" currency="USD"'
-        ' position="2" markPrice="50" positionValue="100"/>'
+        '<Position symbol="XYZ" category="STK" currency="USD" quantity="2" price="50" value="100"/>'
     )
     write(home / "inbox", "first.xml", _one_account_report(abc, xyz))
     code, out = run("import")
