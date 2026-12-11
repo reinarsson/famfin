@@ -423,12 +423,13 @@ classDiagram
     }
     class LedgerRepository {
         <<port>>
-        +save_batch(batch, transactions, balances, positions, rates) SaveResult
+        +save_batch(batch, transactions, balances, positions, rates, coverage) SaveResult
         +latest_rate(from_currency, to_currency, on_or_before) Optional~FxRate~
         +batch_exists(sha256, id, version) bool
         +list_batches() list~ImportBatch~
         +get_positions(as_of, account_id) list~PositionSnapshot~
         +get_balances(as_of, account_id) list~BalanceSnapshot~
+        +get_coverage(as_of, kind) list~SnapshotCoverage~
         +snapshot_dates(start, end) list~date~
         +latest_import_per_account() dict~str, datetime~
         +accounts() list~Account~
@@ -488,6 +489,8 @@ classDiagram
         +total: Money
         +complete: bool
         +warnings: list~str~
+        +data_as_of: date
+        +stale_accounts: list~str~
     }
     class CashView {
         <<value object>>
@@ -495,6 +498,8 @@ classDiagram
         +total: Money
         +complete: bool
         +warnings: list~str~
+        +data_as_of: date
+        +stale_accounts: list~str~
     }
     class WebApp {
         <<planned v0.3>>
