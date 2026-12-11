@@ -44,7 +44,7 @@ __all__ = ["SCHEMA_VERSION", "SqliteLedgerRepository"]
 
 
 MIN_SQLITE_VERSION = (3, 35, 0)  # INSERT ... RETURNING
-FIRST_SCHEMA_VERSION = 1
+LAST_UPGRADABLE_SCHEMA_VERSION = 1
 
 
 def _money_or_none(amount: Decimal | None, currency: str | None) -> Money | None:
@@ -87,7 +87,7 @@ class SqliteLedgerRepository:
                     # One explicit transaction: the schema and its version appear together.
                     schema.metadata.create_all(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
-                elif version == FIRST_SCHEMA_VERSION:
+                elif version == LAST_UPGRADABLE_SCHEMA_VERSION:
                     # Version 2 only adds fx_rates; see docs/SPEC.md "Storage".
                     schema.fx_rates.create(conn)
                     conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))

@@ -108,6 +108,14 @@ class FxRate:
     batch_id: str
 
 
+# `as_of` is the date of the rate used, so reports can warn on old rates; see docs/SPEC.md
+# "Currency conversion".
+@dataclass(frozen=True)
+class FxQuote:
+    rate: Decimal
+    as_of: date
+
+
 @dataclass(frozen=True)
 class ImportBatch:
     id: str

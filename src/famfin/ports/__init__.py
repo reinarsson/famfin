@@ -3,13 +3,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from famfin.domain.model import (
     Account,
     BalanceSnapshot,
+    FxQuote,
     FxRate,
     ImportBatch,
     PositionSnapshot,
@@ -120,12 +120,12 @@ class AccountResolver(Protocol):
     def resolve_alias(self, source_ids: Sequence[str], alias: str) -> Account | None: ...
 
 
-# `as_of` is the date of the rate used, so reports can warn on old rates (docs/SPEC.md
-# "Currency conversion").
-@dataclass(frozen=True)
-class FxQuote:
-    rate: Decimal
-    as_of: date
+class RateLookup(Protocol):
+    """The one ledger query that currency conversion needs."""
+
+    def latest_rate(
+        self, from_currency: str, to_currency: str, on_or_before: date
+    ) -> FxRate | None: ...
 
 
 class FxRates(Protocol):
