@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Protocol
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.templating import Jinja2Templates
 
 from famfin.app.report_models import CashView, Holdings, NetWorth, NetWorthPoint
@@ -13,15 +13,15 @@ from famfin.ports import Clock
 class ReportsPort(Protocol):
     """What the web layer needs from the report service."""
 
-    def net_worth(self, as_of: date | None = None) -> NetWorth: ...
+    def net_worth(self, as_of: date | None = None, member: str | None = None) -> NetWorth: ...
 
     def net_worth_series(
-        self, start: date | None = None, end: date | None = None
+        self, start: date | None = None, end: date | None = None, member: str | None = None
     ) -> list[NetWorthPoint]: ...
 
-    def holdings(self, as_of: date | None = None) -> Holdings: ...
+    def holdings(self, as_of: date | None = None, member: str | None = None) -> Holdings: ...
 
-    def cash(self, as_of: date | None = None) -> CashView: ...
+    def cash(self, as_of: date | None = None, member: str | None = None) -> CashView: ...
 
 
 def get_reports(request: Request) -> ReportsPort:
@@ -44,7 +44,22 @@ def get_base_currency(request: Request) -> str:
     return currency
 
 
+UNKNOWN_MEMBER_DETAIL = "unknown household member"
+NOT_FOUND = 404
+
+
+# The input is never echoed back (docs/SPEC.md S5); absent means the household view.
+def get_member(request: Request, member: Annotated[str | None, Query()] = None) -> str | None:
+    if member is None:
+        return None
+    members: tuple[str, ...] = request.app.state.members
+    if member not in members:
+        raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MEMBER_DETAIL)
+    return member
+
+
 ReportsDep = Annotated[ReportsPort, Depends(get_reports)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 TemplatesDep = Annotated[Jinja2Templates, Depends(get_templates)]
 BaseCurrencyDep = Annotated[str, Depends(get_base_currency)]
+MemberDep = Annotated[str | None, Depends(get_member)]

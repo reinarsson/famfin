@@ -39,6 +39,7 @@ def create_app(
     clock: Clock,
     base_currency: str,
     *,
+    members: tuple[str, ...] = (),
     port: int = DEFAULT_PORT,
     on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
@@ -54,6 +55,7 @@ def create_app(
     app.state.reports = reports
     app.state.clock = clock
     app.state.base_currency = base_currency
+    app.state.members = members
     app.state.templates = build_templates()
     app.add_middleware(LocalOnlyMiddleware, port=port)
     register_error_handlers(app)

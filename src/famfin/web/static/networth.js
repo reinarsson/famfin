@@ -103,7 +103,9 @@
     buttons.forEach(function (button) {
       button.classList.toggle("active", button.dataset.range === range);
     });
-    fetch(canvas.dataset.seriesUrl + "?range=" + encodeURIComponent(range))
+    var url = canvas.dataset.seriesUrl + "?range=" + encodeURIComponent(range);
+    if (canvas.dataset.member) { url += "&member=" + encodeURIComponent(canvas.dataset.member); }
+    fetch(url)
       .then(function (response) {
         if (!response.ok) { throw new Error("HTTP " + response.status); }
         return response.json();

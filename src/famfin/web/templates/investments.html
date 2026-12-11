@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import total, breakdown %}
+{% from "_macros.html" import total, breakdown, joint_label %}
 {% block title %}Investments{% endblock %}
 {% block content %}
 <section class="headline">
@@ -19,7 +19,7 @@
   <tbody>
   {% for row in report.rows %}
     <tr>
-      <td>{{ row.account_alias }}</td>
+      <td>{{ row.account_alias }}{{ joint_label(row) }}</td>
       <td>{{ row.symbol }}</td>
       <td>{{ row.asset_class.value | label }}</td>
       <td>{{ row.as_of.isoformat() }}</td>
