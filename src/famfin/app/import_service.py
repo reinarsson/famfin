@@ -35,7 +35,7 @@ class ImportOutcome:
     reason: str = ""
 
 
-# Reasons never carry cell values or raw identifiers; see docs/SPEC.md S5.
+# Reasons never carry cell values or raw identifiers; see docs/SPEC.md "Import flow".
 class _ImportFailure(Exception): ...
 
 

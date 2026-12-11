@@ -65,6 +65,8 @@ class Transaction:
     batch_id: str
 
 
+# Unique per (account, as_of, currency); a newer import replaces the whole (account, as_of)
+# snapshot. See docs/SPEC.md "Identity rules".
 @dataclass(frozen=True)
 class BalanceSnapshot:
     account_id: str
@@ -81,6 +83,8 @@ class Instrument:
     currency: str
 
 
+# Unique per (account, as_of, instrument incl. ISIN); replaced as a whole snapshot like balances.
+# See docs/SPEC.md "Identity rules".
 @dataclass(frozen=True)
 class PositionSnapshot:
     account_id: str

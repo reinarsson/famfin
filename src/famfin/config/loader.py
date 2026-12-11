@@ -33,7 +33,7 @@ _KIND_BY_CATEGORY: dict[SourceCategory, str] = {
 }
 
 
-# Messages name file, section and field, never values. See docs/SPEC.md S5.
+# Messages never echo configuration values; see docs/SPEC.md S5.
 class ConfigError(ValueError): ...
 
 

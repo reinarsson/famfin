@@ -16,7 +16,7 @@ class ConfigAccountResolver:
             return [declared_source]
         return listed
 
-    # The raw identifier is matched by suffix and never logged or stored. See docs/SPEC.md S5.
+    # The raw identifier is never printed, logged or stored; see docs/SPEC.md "Import flow" and S5.
     def resolve(self, source_ids: Sequence[str], raw_identifier: str) -> Account | None:
         found = [
             account

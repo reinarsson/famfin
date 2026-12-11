@@ -1,3 +1,4 @@
+# Fictional blueprints (the docs/blueprints.md examples) and inputs for blueprint tests.
 from pathlib import Path
 
 BANK_TOML = """

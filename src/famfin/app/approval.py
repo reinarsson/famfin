@@ -12,7 +12,7 @@ from famfin.blueprints.model import Blueprint
 _STATUS_LINE = re.compile(r'^(status\s*=\s*)"draft"', re.MULTILINE)
 
 
-# The message is a safe one-line reason without values. See docs/SPEC.md "Import flow" (approve).
+# The message is a safe one-line reason without file data; see docs/SPEC.md S5.
 class ApprovalError(ValueError): ...
 
 

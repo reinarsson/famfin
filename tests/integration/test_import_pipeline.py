@@ -30,6 +30,7 @@ from famfin.domain.masking import mask_file_name
 from famfin.domain.money import Money
 from famfin.ports import ParseResult
 
+# Fictional data only; see docs/SPEC.md S3 and S5.
 runner = CliRunner()
 
 FAMFIN_TOML = """\

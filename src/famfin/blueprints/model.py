@@ -52,6 +52,7 @@ DECIMAL_FIELDS = frozenset(
 #: Simple ElementPath subset: tag names separated by "/", no predicates, wildcards or prefixes.
 PATH_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*(/[A-Za-z_][A-Za-z0-9_.\-]*)*$")
 
+# Unknown keys rejected, input values hidden: errors never echo file data (docs/SPEC.md S5).
 _STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True, frozen=True)
 
 
@@ -62,6 +63,8 @@ def _check_path(value: str | None) -> str | None:
 
 
 class BlueprintMeta(BaseModel):
+    """Identity and metadata section (``[blueprint]``) of a blueprint TOML file."""
+
     model_config = _STRICT
 
     id: str
@@ -88,6 +91,8 @@ class BlueprintMeta(BaseModel):
 
 
 class Detect(BaseModel):
+    """How to recognise a file (``[detect]``)."""
+
     model_config = _STRICT
 
     filename_glob: str = "*"
@@ -115,6 +120,8 @@ class Detect(BaseModel):
 
 
 class Condition(BaseModel):
+    """A row or record test: one locator and one of ``equals`` / ``is_empty``."""
+
     model_config = _STRICT
 
     column: str | None = None
@@ -139,6 +146,8 @@ class Condition(BaseModel):
 
 
 class Read(BaseModel):
+    """Delimited-file reading options (``[read]``)."""
+
     model_config = _STRICT
 
     delimiter: str = ","
@@ -179,6 +188,8 @@ class Read(BaseModel):
 
 
 class FieldMapping(BaseModel):
+    """Maps one canonical field to the file: exactly one source kind."""
+
     model_config = _STRICT
 
     column: str | None = None
@@ -227,6 +238,8 @@ class FieldMapping(BaseModel):
 
 
 class Account(BaseModel):
+    """How to find the account (``[account]``)."""
+
     model_config = _STRICT
 
     column: str | None = None
@@ -249,6 +262,8 @@ class Account(BaseModel):
 
 
 class Section(BaseModel):
+    """One record-type section: ``[transactions]``, ``[balances]`` or ``[positions]``."""
+
     model_config = _STRICT
 
     fields: dict[str, FieldMapping]
@@ -265,6 +280,8 @@ class Section(BaseModel):
 
 
 class Validate(BaseModel):
+    """Checks that make silent misreads loud (``[validate]``)."""
+
     model_config = _STRICT
 
     min_rows: Annotated[int, Field(ge=0)] = 0
@@ -274,6 +291,8 @@ class Validate(BaseModel):
 
 
 class Blueprint(BaseModel):
+    """Versioned blueprint describing how to read one export format."""
+
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, populate_by_name=True)
 
     blueprint: BlueprintMeta

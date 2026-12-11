@@ -10,6 +10,8 @@ from typing import Any
 from famfin.blueprints.model import Blueprint
 from famfin.ports import ParseResult
 
+# Failures name only counts, record types, field names and account keys, never file values;
+# see docs/SPEC.md "Import flow" (Failure).
 _GETTERS: dict[str, dict[str, Callable[[Any], Any]]] = {
     "transactions": {
         "booking_date": lambda r: r.booking_date,
