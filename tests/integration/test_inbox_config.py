@@ -90,3 +90,9 @@ def test_import_custom_inbox_moves_file_to_home_archive(home: Path, tmp_path: Pa
     assert not (custom / "report.xml").exists()
     assert len(list((home / "archive").rglob("report.xml"))) == 1
 
+
+def test_import_missing_default_inbox_suggests_init(home: Path) -> None:
+    (home / "inbox").rmdir()
+    code, out = run("import")
+    assert code == 1
+    assert "famfin init" in out

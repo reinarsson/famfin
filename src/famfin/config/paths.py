@@ -41,7 +41,8 @@ def guard_inbox(inbox: Path, home: Path, configured: str | None) -> None:
         if (candidate / ".git").exists():
             raise ValueError(f"the inbox '{shown}' must not be inside a git working tree")
     if not inbox.is_dir():
-        raise FileNotFoundError(f"the inbox '{shown}' does not exist")
+        hint = "; run `famfin init`" if configured is None else ""
+        raise FileNotFoundError(f"the inbox '{shown}' does not exist{hint}")
 
 
 def home_layout(home: Path) -> dict[str, Path]:
