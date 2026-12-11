@@ -22,7 +22,7 @@ from famfin.cli.blueprint_cmds import (
     sample_for,
 )
 from famfin.cli.home_cmds import cli_errors, open_home
-from famfin.config.paths import guard_inbox
+from famfin.config.inbox import checked_inbox
 from famfin.ports import Parser
 
 _PARSERS: list[Parser] = [DelimitedParser(), XmlParser()]
@@ -46,21 +46,26 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
     with cli_errors():
         home = open_home()
         config = home.config()
-        loader = load_blueprints(None)
+        if file is not None and not file.is_file():
+            raise FileNotFoundError("the file to import does not exist")
+        # Resolve and guard before the ledger is opened, so a refused inbox creates nothing.
+        inbox = (
+            home.layout["inbox"]
+            if file is not None
+            else checked_inbox(home.root, config.configured_inbox)
+        )
         service = ImportService(
-            FilesystemStore(config.inbox, home.layout["archive"]),
-            loader,
+            FilesystemStore(inbox, home.layout["archive"]),
+            load_blueprints(None),
             _PARSERS,
             home.repo(),
             ConfigAccountResolver(config),
         )
-        if file is not None:
-            if not file.is_file():
-                raise FileNotFoundError("the file to import does not exist")
-            outcomes = [service.import_file(file, blueprint)]
-        else:
-            guard_inbox(config.inbox, home.root, config.configured_inbox)
-            outcomes = service.import_inbox(blueprint)
+        outcomes = (
+            service.import_inbox(blueprint)
+            if file is None
+            else [service.import_file(file, blueprint)]
+        )
     if not outcomes:
         typer.echo("Nothing to import: the inbox is empty.")
     for outcome in outcomes:

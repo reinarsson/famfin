@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import bp_samples
 import pytest
 from bp_samples import write
-from import_helpers import repo, run
+from import_helpers import run
 
-from famfin.config.loader import FamfinConfig
+from famfin.config.inbox import checked_inbox, resolve_inbox
+from famfin.config.loader import ConfigError, FamfinConfig
+
+NOT_HOME_INBOX = "must not be inside the famfin home except <home>/inbox"
 
 
 def set_inbox(home: Path, value: str) -> None:
@@ -17,67 +19,127 @@ def set_inbox(home: Path, value: str) -> None:
     path.write_text(f"inbox = '{value}'\n{text}", encoding="utf-8")
 
 
-def test_inbox_default_is_home_inbox(home: Path) -> None:
-    assert FamfinConfig(home).inbox == (home / "inbox").resolve()
+def ledger_file(home: Path) -> Path:
+    return home / "data" / "famfin.db"
 
 
-def test_inbox_absolute_path_is_used_as_given(home: Path, tmp_path: Path) -> None:
+def test_resolve_inbox_default_is_home_inbox(home: Path) -> None:
+    assert resolve_inbox(home, None) == (home / "inbox").resolve()
+
+
+def test_resolve_inbox_absolute_path_is_used_as_given(tmp_path: Path) -> None:
     target = tmp_path / "elsewhere"
-    set_inbox(home, target.as_posix())
-    assert FamfinConfig(home).inbox == target.resolve()
+    assert resolve_inbox(tmp_path / "home", target.as_posix()) == target.resolve()
 
 
-def test_inbox_relative_path_resolves_from_config_dir(home: Path) -> None:
-    set_inbox(home, "../drop")
-    assert FamfinConfig(home).inbox == (home / "drop").resolve()
+def test_resolve_inbox_relative_path_resolves_from_config_dir(home: Path) -> None:
+    assert resolve_inbox(home, "../drop") == (home / "drop").resolve()
 
 
-def test_inbox_tilde_expands_to_user_home(
-    home: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_resolve_inbox_tilde_expands_to_user_home(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_home = tmp_path / "user"
     monkeypatch.setenv("HOME", str(user_home))
     monkeypatch.setenv("USERPROFILE", str(user_home))
-    set_inbox(home, "~/downloads")
-    assert FamfinConfig(home).inbox == (user_home / "downloads").resolve()
+    assert resolve_inbox(home, "~/downloads") == (user_home / "downloads").resolve()
+
+
+def test_resolve_inbox_unresolvable_user_raises_config_error(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(self: Path) -> Path:
+        raise RuntimeError("no such user")
+
+    monkeypatch.setattr(Path, "expanduser", failing)
+    with pytest.raises(
+        ConfigError, match=r"famfin.toml: inbox: cannot resolve path '~nosuchuser/x'"
+    ):
+        resolve_inbox(home, "~nosuchuser/x")
+
+
+def test_resolve_inbox_value_error_raises_config_error(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(self: Path) -> Path:
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(Path, "expanduser", failing)
+    with pytest.raises(ConfigError, match="cannot resolve path 'bad'"):
+        resolve_inbox(home, "bad")
+
+
+def test_famfin_config_bad_inbox_value_still_loads(home: Path) -> None:
+    set_inbox(home, "~nosuchuser/x")
+    assert FamfinConfig(home).configured_inbox == "~nosuchuser/x"
+
+
+def test_checked_inbox_permission_error_becomes_one_line_error(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(inbox: Path, shown: str, hint: str) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("famfin.config.inbox._require_folder", denied)
+    with pytest.raises(OSError, match=r"the inbox '\.\./\.\./drop' cannot be checked"):
+        checked_inbox(home, "../../drop")
 
 
 def test_import_missing_inbox_fails_and_creates_nothing(home: Path) -> None:
-    set_inbox(home, "../nowhere")
+    set_inbox(home, "../../nowhere")
     code, out = run("import")
     assert code == 1
-    assert "../nowhere" in out
-    assert "does not exist" in out
-    assert not (home / "nowhere").exists()
-    assert repo(home).list_batches() == []
+    assert "error: the inbox '../../nowhere' does not exist\n" in out
+    assert not (home.parent / "nowhere").exists()
+    assert not ledger_file(home).exists()
+
+
+def test_import_missing_default_inbox_suggests_init(home: Path) -> None:
+    (home / "inbox").rmdir()
+    code, out = run("import")
+    assert code == 1
+    assert "does not exist; run `famfin init`" in out
+    assert not ledger_file(home).exists()
+
+
+def test_import_inbox_that_is_a_file_fails_as_not_a_folder(home: Path) -> None:
+    write(home.parent, "plain.txt", "x")
+    set_inbox(home, "../../plain.txt")
+    code, out = run("import")
+    assert code == 1
+    assert "error: the inbox '../../plain.txt' is not a folder" in out
 
 
 def test_import_inbox_inside_git_working_tree_is_refused(home: Path, tmp_path: Path) -> None:
     work_tree = tmp_path / "work"
-    work_tree.mkdir()
-    subprocess.run(["git", "init", "-q", str(work_tree)], check=True)
+    (work_tree / ".git").mkdir(parents=True)
     (work_tree / "in").mkdir()
-    set_inbox(home, (work_tree / "in").as_posix())
+    configured = (work_tree / "in").as_posix()
+    set_inbox(home, configured)
     code, out = run("import")
     assert code == 1
-    assert "git working tree" in out
+    assert f"error: the inbox '{configured}' must not be inside a git working tree" in out
+    assert not ledger_file(home).exists()
 
 
-def test_import_inbox_inside_archive_is_refused(home: Path) -> None:
+@pytest.mark.parametrize(
+    "configured", ["../archive/sub", "../archive", "../data", "../config", ".."]
+)
+def test_import_inbox_inside_home_other_than_default_is_refused(
+    home: Path, configured: str
+) -> None:
     (home / "archive" / "sub").mkdir()
-    set_inbox(home, "../archive/sub")
+    set_inbox(home, configured)
     code, out = run("import")
     assert code == 1
-    assert "archive" in out
+    assert f"error: the inbox '{configured}' {NOT_HOME_INBOX}" in out
 
 
-def test_import_inbox_equal_to_home_is_refused(home: Path) -> None:
-    set_inbox(home, "..")
+def test_import_explicit_inbox_equal_to_default_is_accepted(home: Path) -> None:
+    set_inbox(home, "../inbox")
+    write(home / "inbox", "report.xml", bp_samples.BROKER_XML)
     code, out = run("import")
-    assert code == 1
-    assert "famfin home" in out
+    assert code == 0, out
 
 
 def test_import_custom_inbox_moves_file_to_home_archive(home: Path, tmp_path: Path) -> None:
@@ -91,8 +153,25 @@ def test_import_custom_inbox_moves_file_to_home_archive(home: Path, tmp_path: Pa
     assert len(list((home / "archive").rglob("report.xml"))) == 1
 
 
-def test_import_missing_default_inbox_suggests_init(home: Path) -> None:
-    (home / "inbox").rmdir()
+def test_import_tilde_inbox_through_cli_reads_user_folder(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_home = tmp_path / "user"
+    (user_home / "downloads").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(user_home))
+    monkeypatch.setenv("USERPROFILE", str(user_home))
+    set_inbox(home, "~/downloads")
+    write(user_home / "downloads", "report.xml", bp_samples.BROKER_XML)
     code, out = run("import")
-    assert code == 1
-    assert "famfin init" in out
+    assert code == 0, out
+    assert len(list((home / "archive").rglob("report.xml"))) == 1
+
+
+def test_import_explicit_file_works_while_configured_inbox_is_broken(
+    home: Path, tmp_path: Path
+) -> None:
+    set_inbox(home, "~nosuchuser/x")
+    loose = write(tmp_path, "report.xml", bp_samples.BROKER_XML)
+    code, out = run("import", str(loose))
+    assert code == 0, out
+    assert len(list((home / "archive").rglob("report.xml"))) == 1

@@ -7,7 +7,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from famfin.config.paths import resolve_inbox
 from famfin.domain.model import Account, Source, SourceCategory
 
 _STRICT = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -114,7 +113,6 @@ class FamfinConfig:
             for d in main.blueprint_dirs
         ]
         self._configured_inbox = main.inbox
-        self._inbox = resolve_inbox(home, main.inbox)
         self._sources: list[Source] = []
         self._accounts: dict[str, list[Account]] = {}
         self._match: dict[str, str] = {}
@@ -203,10 +201,6 @@ class FamfinConfig:
     @property
     def blueprint_dirs(self) -> list[Path]:
         return list(self._blueprint_dirs)
-
-    @property
-    def inbox(self) -> Path:
-        return self._inbox
 
     @property
     def configured_inbox(self) -> str | None:
