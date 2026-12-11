@@ -89,7 +89,9 @@ private/         gitignored, local git: docs/, blueprints/, fixtures/
   home other than `<home>/inbox` itself (so not the home, `config/`, `data/` or `archive/`). The
   setting is read only when importing from the inbox: a bad value never blocks `famfin import
   <file>`, `serve` or the blueprint commands. A path that cannot be resolved (for example an
-  unknown `~user`) is reported as `famfin.toml: inbox: cannot resolve path`.
+  unknown `~user`) is reported as `famfin.toml: inbox: cannot resolve path`; a value that is not a
+  non-empty string fails the same way. An unreadable inbox folder is reported as one line naming
+  the configured path.
 - `famfin.toml` lists `blueprint_dirs`; built-in blueprints and standard-format parsers are always
   available. A typical setup points one entry at the repo's `private/blueprints/`.
 - `config.example/` contains no real sources; it shows one fictional source per category.

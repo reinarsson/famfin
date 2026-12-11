@@ -49,7 +49,8 @@ class _FamfinToml(BaseModel):
     schema_version: int
     base_currency: str = Field(pattern=_CURRENCY)
     blueprint_dirs: list[str] = Field(default_factory=list)
-    inbox: str | None = Field(default=None, min_length=1)
+    # Raw on purpose: a wrong shape must fail only inbox imports (docs/SPEC.md Configuration).
+    inbox: object = None
     household: _Household
 
 
@@ -203,7 +204,7 @@ class FamfinConfig:
         return list(self._blueprint_dirs)
 
     @property
-    def configured_inbox(self) -> str | None:
+    def configured_inbox(self) -> object:
         return self._configured_inbox
 
     @property

@@ -49,6 +49,9 @@ class ParseResult:
     warnings: list[str] = field(default_factory=list)
 
 
+class InboxError(ValueError): ...
+
+
 class FileStore(Protocol):
     """Filesystem operations for the famfin home inbox and archive."""
 

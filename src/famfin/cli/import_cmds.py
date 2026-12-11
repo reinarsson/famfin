@@ -22,7 +22,7 @@ from famfin.cli.blueprint_cmds import (
     sample_for,
 )
 from famfin.cli.home_cmds import cli_errors, open_home
-from famfin.config.inbox import checked_inbox
+from famfin.config.inbox import ResolvedInbox, checked_inbox
 from famfin.ports import Parser
 
 _PARSERS: list[Parser] = [DelimitedParser(), XmlParser()]
@@ -50,12 +50,12 @@ def run_import(file: Path | None, blueprint: str | None) -> None:
             raise FileNotFoundError("the file to import does not exist")
         # Resolve and guard before the ledger is opened, so a refused inbox creates nothing.
         inbox = (
-            home.layout["inbox"]
+            ResolvedInbox(home.layout["inbox"], "inbox")
             if file is not None
             else checked_inbox(home.root, config.configured_inbox)
         )
         service = ImportService(
-            FilesystemStore(inbox, home.layout["archive"]),
+            FilesystemStore(inbox.path, home.layout["archive"], inbox.shown),
             load_blueprints(None),
             _PARSERS,
             home.repo(),

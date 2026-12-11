@@ -7,16 +7,22 @@ import pytest
 from bp_samples import write
 from import_helpers import run
 
+from famfin.adapters.filestore import FilesystemStore
 from famfin.config.inbox import checked_inbox, resolve_inbox
 from famfin.config.loader import ConfigError, FamfinConfig
+from famfin.ports import InboxError
 
 NOT_HOME_INBOX = "must not be inside the famfin home except <home>/inbox"
 
 
 def set_inbox(home: Path, value: str) -> None:
+    set_inbox_literal(home, f"'{value}'")
+
+
+def set_inbox_literal(home: Path, toml_value: str) -> None:
     path = home / "config" / "famfin.toml"
     text = path.read_text(encoding="utf-8")
-    path.write_text(f"inbox = '{value}'\n{text}", encoding="utf-8")
+    path.write_text(f"inbox = {toml_value}\n{text}", encoding="utf-8")
 
 
 def ledger_file(home: Path) -> Path:
@@ -81,7 +87,7 @@ def test_checked_inbox_permission_error_becomes_one_line_error(
         raise PermissionError("denied")
 
     monkeypatch.setattr("famfin.config.inbox._require_folder", denied)
-    with pytest.raises(OSError, match=r"the inbox '\.\./\.\./drop' cannot be checked"):
+    with pytest.raises(InboxError, match=r"the inbox '\.\./\.\./drop' cannot be checked"):
         checked_inbox(home, "../../drop")
 
 
@@ -175,3 +181,59 @@ def test_import_explicit_file_works_while_configured_inbox_is_broken(
     code, out = run("import", str(loose))
     assert code == 0, out
     assert len(list((home / "archive").rglob("report.xml"))) == 1
+
+
+def test_import_permission_error_while_checking_inbox_prints_one_line(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(inbox: Path, shown: str, hint: str) -> None:
+        raise PermissionError("denied")
+
+    set_inbox(home, "../../drop")
+    monkeypatch.setattr("famfin.config.inbox._require_folder", denied)
+    code, out = run("import")
+    assert code == 1
+    assert out == "error: the inbox '../../drop' cannot be checked (PermissionError)\n"
+
+
+def test_import_permission_error_while_listing_inbox_prints_one_line(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom = tmp_path / "custom-inbox"
+    custom.mkdir()
+    set_inbox(home, custom.as_posix())
+
+    def denied(self: Path) -> list[Path]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    code, out = run("import")
+    assert code == 1
+    assert out == f"error: the inbox '{custom.as_posix()}' cannot be listed (PermissionError)\n"
+
+
+def test_list_inbox_permission_error_raises_inbox_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "in").mkdir()
+
+    def denied(self: Path) -> list[Path]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    store = FilesystemStore(tmp_path / "in", tmp_path / "archive", "label")
+    with pytest.raises(InboxError, match="'label' cannot be listed"):
+        store.list_inbox()
+
+
+@pytest.mark.parametrize("toml_value", ['""', "5", "[1, 2]", '"  "'])
+def test_import_wrong_shaped_inbox_fails_only_inbox_import(
+    home: Path, tmp_path: Path, toml_value: str
+) -> None:
+    set_inbox_literal(home, toml_value)
+    code, out = run("import")
+    assert code == 1
+    assert out == "error: famfin.toml: inbox: must be a non-empty path string\n"
+    loose = write(tmp_path, "report.xml", bp_samples.BROKER_XML)
+    assert run("import", str(loose))[0] == 0
+    assert run("blueprints", "list")[0] == 0
