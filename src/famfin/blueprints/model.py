@@ -63,6 +63,26 @@ DECIMAL_FIELDS = frozenset(
     }
 )
 
+#: Section layouts of an xlsx blueprint.
+LAYOUT_TABLE = "table"
+LAYOUT_KEY_VALUE = "key_value"
+
+#: Default for xlsx `[read] thousands_separator` (text cells only; numeric cells need none).
+XLSX_DEFAULT_THOUSANDS = ","
+
+#: Read options that only apply to one file kind; setting them for another kind is an error.
+DELIMITED_READ_KEYS = frozenset(
+    {
+        "delimiter",
+        "quotechar",
+        "header_row",
+        "skip_rows_after_header",
+        "skip_footer_rows",
+        "skip_rows_where",
+    }
+)
+XLSX_READ_KEYS = frozenset({"null_values", "negative_brackets", "decimals"})
+
 #: Simple ElementPath subset: tag names separated by "/", no predicates, wildcards or prefixes.
 PATH_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*(/[A-Za-z_][A-Za-z0-9_.\-]*)*$")
 
@@ -83,7 +103,7 @@ class BlueprintMeta(BaseModel):
 
     id: str
     version: Annotated[int, Field(ge=1)]
-    kind: Literal["delimited", "xml"]
+    kind: Literal["delimited", "xml", "xlsx"]
     source: str | None = None
     produces: Annotated[list[RecordType], Field(min_length=1)]
     description: str = ""
@@ -114,6 +134,7 @@ class Detect(BaseModel):
     header_contains: list[str] = []
     root_element: str | None = None
     required_paths: list[str] = []
+    required_sheets: list[str] = []
 
     @field_validator("root_element", "required_paths", mode="before")
     @classmethod
@@ -160,7 +181,7 @@ class Condition(BaseModel):
 
 
 class Read(BaseModel):
-    """Delimited-file reading options (``[read]``)."""
+    """Reading options (``[read]``): delimited files, or number and date rules for xlsx."""
 
     model_config = _STRICT
 
@@ -173,6 +194,9 @@ class Read(BaseModel):
     thousands_separator: str = ""
     date_format: str | None = None
     skip_rows_where: Condition | None = None
+    null_values: list[str] = []
+    negative_brackets: bool = False
+    decimals: Annotated[int, Field(ge=0)] = 6
 
     @field_validator("delimiter", "quotechar", "decimal_separator")
     @classmethod
@@ -202,7 +226,11 @@ class Read(BaseModel):
 
 
 class FieldMapping(BaseModel):
-    """Maps one canonical field to the file: exactly one source kind."""
+    """Maps one canonical field to the file: exactly one source kind.
+
+    For xlsx, ``column`` is the header text of a table section, ``label`` a labelled cell of a
+    key_value section and ``sheet`` with ``label`` a labelled cell on another sheet.
+    """
 
     model_config = _STRICT
 
@@ -212,6 +240,8 @@ class FieldMapping(BaseModel):
     value: str | None = None
     debit_column: str | None = None
     credit_column: str | None = None
+    label: str | None = None
+    sheet: str | None = None
     sign: Literal["invert"] | None = None
     optional: bool = False
     date_format: str | None = None
@@ -228,14 +258,16 @@ class FieldMapping(BaseModel):
     def _check(self) -> FieldMapping:
         if (self.debit_column is None) != (self.credit_column is None):
             raise ValueError("debit_column and credit_column must be given together")
-        sources = [x is not None for x in (self.column, self.attribute, self.path, self.value)] + [
-            self.debit_column is not None
-        ]
+        sources = [
+            x is not None for x in (self.column, self.attribute, self.path, self.value, self.label)
+        ] + [self.debit_column is not None]
         if sum(sources) != 1:
             raise ValueError(
-                "exactly one of column, attribute, path, value, debit_column+credit_column"
-                " is required"
+                "exactly one of column, attribute, path, value, label, "
+                "debit_column+credit_column is required"
             )
+        if self.sheet is not None and self.label is None:
+            raise ValueError("sheet is only used together with label")
         return self
 
     @property
@@ -248,6 +280,8 @@ class FieldMapping(BaseModel):
             return "path"
         if self.value is not None:
             return "value"
+        if self.label is not None:
+            return "sheet_label" if self.sheet is not None else "label"
         return "debit_credit"
 
 
@@ -260,6 +294,8 @@ class Account(BaseModel):
     attribute: str | None = None
     container: str | None = None
     alias: str | None = None
+    sheet: str | None = None
+    label: str | None = None
 
     @field_validator("container")
     @classmethod
@@ -268,15 +304,23 @@ class Account(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> Account:
-        if sum(x is not None for x in (self.column, self.attribute, self.alias)) != 1:
-            raise ValueError("exactly one of column, attribute, alias is required")
+        located = (self.column, self.attribute, self.alias, self.label)
+        if sum(x is not None for x in located) != 1:
+            raise ValueError("exactly one of column, attribute, alias, sheet+label is required")
+        if (self.sheet is None) != (self.label is None):
+            raise ValueError("sheet and label must be given together")
         if self.container is not None and self.attribute is None:
             raise ValueError("container is only used together with attribute")
         return self
 
 
 class Section(BaseModel):
-    """One record-type section, for example ``[transactions]`` or ``[rates]``."""
+    """One record-type section, for example ``[transactions]`` or ``[rates]``.
+
+    xlsx sections name a ``sheet`` and a ``layout``: ``table`` (header row found by
+    ``header_contains``, records until the first empty row) or ``key_value`` (one record from
+    labelled cells).
+    """
 
     model_config = _STRICT
 
@@ -286,6 +330,9 @@ class Section(BaseModel):
     container_fields: dict[str, FieldMapping] = {}
     skip_where: Condition | None = None
     take: Literal["last_row_per_day", "last_row"] | None = None
+    sheet: str | None = None
+    layout: Literal["table", "key_value"] | None = None
+    header_contains: list[str] = []
 
     @field_validator("container", "records")
     @classmethod
@@ -337,7 +384,10 @@ class Blueprint(BaseModel):
 
     @property
     def read_options(self) -> Read:
-        return self.read or Read()
+        opts = self.read or Read()
+        if self.kind == "xlsx" and "thousands_separator" not in opts.model_fields_set:
+            return opts.model_copy(update={"thousands_separator": XLSX_DEFAULT_THOUSANDS})
+        return opts
 
     def section(self, record_type: RecordType) -> Section | None:
         found: Section | None = getattr(self, record_type)
@@ -391,14 +441,21 @@ class Blueprint(BaseModel):
 
     def _check_kind(self, kind: str, problems: list[str]) -> None:
         det, acc = self.detect, self.account
+        if kind != "xlsx":
+            if det.required_sheets:
+                problems.append("[detect] required_sheets: only valid for kind xlsx")
+            for key in ("sheet", "label"):
+                if getattr(acc, key) is not None:
+                    problems.append(f"[account] {key}: only valid for kind xlsx")
         if kind == "delimited":
             if det.root_element is not None or det.required_paths:
                 problems.append("[detect] root_element: only valid for kind xml")
             if acc.attribute is not None:
                 problems.append("[account] attribute: only valid for kind xml")
-        else:
+            self._check_read_keys(XLSX_READ_KEYS, "xlsx", problems)
+        elif kind == "xml":
             if self.read is not None:
-                problems.append("[read] section: only valid for kind delimited")
+                problems.append("[read] section: only valid for kinds delimited and xlsx")
             if det.header_contains:
                 problems.append("[detect] header_contains: only valid for kind delimited")
             if det.root_element is None:
@@ -407,8 +464,29 @@ class Blueprint(BaseModel):
                 problems.append("[account] column: only valid for kind delimited")
             if acc.attribute is not None and acc.container is None:
                 problems.append("[account] container: required with attribute for kind xml")
+        else:
+            if det.header_contains:
+                problems.append("[detect] header_contains: only valid for kind delimited")
+            if det.root_element is not None or det.required_paths:
+                problems.append("[detect] root_element: only valid for kind xml")
+            for key in ("column", "attribute", "container"):
+                if getattr(acc, key) is not None:
+                    problems.append(f"[account] {key}: not valid for kind xlsx (use sheet+label)")
+            self._check_read_keys(DELIMITED_READ_KEYS, "delimited", problems)
+
+    def _check_read_keys(self, keys: frozenset[str], other_kind: str, problems: list[str]) -> None:
+        if self.read is None:
+            return
+        for key in sorted(keys & self.read.model_fields_set):
+            problems.append(f"[read] {key}: only valid for kind {other_kind}")
 
     def _check_section(self, name: str, sec: Section, kind: str, problems: list[str]) -> None:
+        if kind != "xlsx":
+            for key in ("sheet", "layout"):
+                if getattr(sec, key) is not None:
+                    problems.append(f"[{name}] {key}: only valid for kind xlsx")
+            if sec.header_contains:
+                problems.append(f"[{name}] header_contains: only valid for kind xlsx")
         if kind == "delimited":
             for key in ("container", "records"):
                 if getattr(sec, key) is not None:
@@ -419,7 +497,7 @@ class Blueprint(BaseModel):
                 problems.append(f"[{name}] take: only valid for balances")
             if sec.skip_where and sec.skip_where.column is None:
                 problems.append(f"[{name}] skip_where: use column for kind delimited")
-        else:
+        elif kind == "xml":
             if sec.container is None:
                 problems.append(f"[{name}] container: required for kind xml")
             if sec.records is None:
@@ -431,12 +509,11 @@ class Blueprint(BaseModel):
             acc = self.account
             if name != "rates" and acc.attribute is not None and sec.container != acc.container:
                 problems.append(f"[{name}] container: must equal [account] container")
+        else:
+            self._check_xlsx_section(name, sec, problems)
         canonical = CANONICAL_FIELDS[name]
-        allowed_sources = (
-            {"column", "debit_credit", "value"}
-            if kind == "delimited"
-            else {"attribute", "path", "value"}
-        )
+        allowed_sources = _allowed_sources(kind, sec.layout)
+        context = f"kind {kind}" if kind != "xlsx" else f"kind xlsx layout {sec.layout}"
         for table, mappings in (("fields", sec.fields), ("container_fields", sec.container_fields)):
             for field_name, mapping in mappings.items():
                 where = f"[{name}.{table}] {field_name}"
@@ -444,7 +521,7 @@ class Blueprint(BaseModel):
                     problems.append(f"{where}: not a canonical field of {name}")
                     continue
                 if mapping.source_kind not in allowed_sources:
-                    problems.append(f"{where}: {mapping.source_kind} is not valid for kind {kind}")
+                    problems.append(f"{where}: {mapping.source_kind} is not valid for {context}")
                 if mapping.source_kind == "debit_credit" and field_name != "amount":
                     problems.append(f"{where}: debit_column and credit_column only map amount")
                 if mapping.sign is not None and field_name not in DECIMAL_FIELDS:
@@ -460,3 +537,42 @@ class Blueprint(BaseModel):
                 problems.append(f"[{name}.fields] {field_name}: required field is not mapped")
         if "original_amount" in mapped and "original_currency" not in mapped:
             problems.append(f"[{name}.fields] original_currency: required with original_amount")
+
+    @staticmethod
+    def _check_xlsx_section(name: str, sec: Section, problems: list[str]) -> None:
+        for key in ("container", "records"):
+            if getattr(sec, key) is not None:
+                problems.append(f"[{name}] {key}: only valid for kind xml")
+        if sec.container_fields:
+            problems.append(f"[{name}] container_fields: only valid for kind xml")
+        if sec.sheet is None:
+            problems.append(f"[{name}] sheet: required for kind xlsx")
+        if sec.layout is None:
+            problems.append(f"[{name}] layout: required for kind xlsx")
+        if sec.skip_where and sec.skip_where.column is None:
+            problems.append(f"[{name}] skip_where: use column for kind xlsx")
+        if sec.layout == LAYOUT_KEY_VALUE:
+            for key, present in (
+                ("header_contains", bool(sec.header_contains)),
+                ("take", sec.take is not None),
+                ("skip_where", sec.skip_where is not None),
+            ):
+                if present:
+                    problems.append(f"[{name}] {key}: only valid for layout table")
+        if sec.layout == LAYOUT_TABLE:
+            if not sec.header_contains:
+                problems.append(f"[{name}] header_contains: required for layout table")
+            if sec.take == "last_row_per_day":
+                problems.append(f"[{name}] take: xlsx supports only last_row")
+            if sec.take is not None and name != "balances":
+                problems.append(f"[{name}] take: only valid for balances")
+
+
+def _allowed_sources(kind: str, layout: str | None) -> set[str]:
+    if kind == "delimited":
+        return {"column", "debit_credit", "value"}
+    if kind == "xml":
+        return {"attribute", "path", "value"}
+    if layout == LAYOUT_KEY_VALUE:
+        return {"label", "value", "sheet_label"}
+    return {"column", "value", "sheet_label"}

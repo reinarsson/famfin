@@ -10,9 +10,10 @@ from famfin.app.registry import ParserRegistry
 from famfin.blueprints.canonical import to_canonical
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import load_blueprint_file
+from famfin.blueprints.xlsx import XlsxParser
 from famfin.blueprints.xml import XmlParser
 
-REGISTRY = ParserRegistry([DelimitedParser(), XmlParser()])
+REGISTRY = ParserRegistry([DelimitedParser(), XmlParser(), XlsxParser()])
 PRIVATE = Path(__file__).resolve().parents[2] / "private"
 
 
