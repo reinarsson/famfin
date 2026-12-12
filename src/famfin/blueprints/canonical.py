@@ -92,6 +92,21 @@ def to_canonical(result: ParseResult) -> dict[str, Any]:
                 for r in result.rates
             ]
         )
+    if result.valuations:  # absent otherwise, like rates
+        canonical["valuations"] = _sorted(
+            [
+                {
+                    "account": v.account_id,
+                    "as_of": _iso(v.as_of),
+                    "total_value": _dec(v.total_value.amount),
+                    "currency": v.total_value.currency,
+                    "cost": _dec(v.cost.amount) if v.cost else None,
+                }
+                for v in result.valuations
+            ]
+        )
+    if result.period is not None:
+        canonical["period"] = {"start": _iso(result.period[0]), "end": _iso(result.period[1])}
     canonical["warnings"] = list(result.warnings)
     return canonical
 

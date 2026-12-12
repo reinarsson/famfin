@@ -436,6 +436,7 @@ def test_snapshot_coverage_balances_only_file_covers_empty_positions_at_newest_d
         [],
         {"balances", "positions"},
         "b9",
+        [],
     )
     assert covered == [
         cover(BOB, SnapshotKind.POSITIONS, D2, "b9"),
@@ -445,12 +446,12 @@ def test_snapshot_coverage_balances_only_file_covers_empty_positions_at_newest_d
 
 
 def test_snapshot_coverage_skips_kinds_the_blueprint_does_not_produce() -> None:
-    covered = _snapshot_coverage([balance(BOB, D1, "1", "CHF")], [], {"balances"}, "b9")
+    covered = _snapshot_coverage([balance(BOB, D1, "1", "CHF")], [], {"balances"}, "b9", [])
     assert covered == [cover(BOB, SnapshotKind.BALANCES, D1, "b9")]
 
 
 def test_snapshot_coverage_file_without_snapshot_records_covers_nothing() -> None:
-    assert _snapshot_coverage([], [], {"balances", "positions"}, "b9") == []
+    assert _snapshot_coverage([], [], {"balances", "positions"}, "b9", []) == []
 
 
 def downgrade(db: Path, *, version: int) -> None:
@@ -487,7 +488,7 @@ def test_open_database_without_coverage_backfills_it_from_snapshot_rows(
         upgraded.close()
     SqliteLedgerRepository(db).close()  # reopening is idempotent
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_cash_last_import_ignores_reimport_whose_rows_were_all_skipped(

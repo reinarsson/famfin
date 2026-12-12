@@ -6,10 +6,16 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-RecordType = Literal["transactions", "balances", "positions", "rates"]
+RecordType = Literal["transactions", "balances", "positions", "rates", "valuations"]
 
 #: Every record type, in the order sections are read.
-RECORD_TYPES: tuple[RecordType, ...] = ("transactions", "balances", "positions", "rates")
+RECORD_TYPES: tuple[RecordType, ...] = (
+    "transactions",
+    "balances",
+    "positions",
+    "rates",
+    "valuations",
+)
 
 ID_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -39,6 +45,7 @@ CANONICAL_FIELDS: dict[str, tuple[str, ...]] = {
         "cost_basis",
     ),
     "rates": ("as_of", "from_currency", "to_currency", "rate"),
+    "valuations": ("as_of", "total_value", "currency", "cost"),
 }
 
 #: Canonical fields every blueprint must map for a record type.
@@ -47,9 +54,13 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "balances": ("as_of", "balance", "currency"),
     "positions": ("as_of", "symbol", "currency", "quantity", "price", "market_value"),
     "rates": ("as_of", "from_currency", "to_currency", "rate"),
+    "valuations": ("as_of", "total_value", "currency"),
 }
 
-DATE_FIELDS = frozenset({"booking_date", "value_date", "as_of"})
+#: Fields of the optional ``[period]`` section; both are dates.
+PERIOD_FIELDS = ("start", "end")
+
+DATE_FIELDS = frozenset({"booking_date", "value_date", "as_of", *PERIOD_FIELDS})
 DECIMAL_FIELDS = frozenset(
     {
         "amount",
@@ -60,6 +71,8 @@ DECIMAL_FIELDS = frozenset(
         "market_value",
         "cost_basis",
         "rate",
+        "total_value",
+        "cost",
     }
 )
 
@@ -341,6 +354,20 @@ class Section(BaseModel):
         return _check_path(value)
 
 
+class PeriodSection(BaseModel):
+    """The export period (``[period]``): the first and last day the file covers.
+
+    Only for kind xlsx, as a ``key_value`` section whose ``start`` and ``end`` fields are mapped
+    by ``label`` (or ``sheet`` with ``label``) or a fixed ``value``.
+    """
+
+    model_config = _STRICT
+
+    sheet: str
+    layout: Literal["key_value"]
+    fields: dict[str, FieldMapping]
+
+
 class Validate(BaseModel):
     """Checks that make silent misreads loud (``[validate]``)."""
 
@@ -365,6 +392,8 @@ class Blueprint(BaseModel):
     balances: Section | None = None
     positions: Section | None = None
     rates: Section | None = None
+    valuations: Section | None = None
+    period: PeriodSection | None = None
     validation: Annotated[Validate, Field(alias="validate")] = Validate()
 
     @property
@@ -426,6 +455,7 @@ class Blueprint(BaseModel):
                     "(file order must be oldest first)"
                 )
         self._check_kind(kind, problems)
+        self._check_period(kind, problems)
         for name, sec in self.sections():
             self._check_section(name, sec, kind, problems)
         allowed = {f for n in produces for f in CANONICAL_FIELDS[n]}
@@ -436,6 +466,34 @@ class Blueprint(BaseModel):
                     " of any produced record type"
                 )
         return problems
+
+    def _check_period(self, kind: str, problems: list[str]) -> None:
+        period = self.period
+        if period is None:
+            return
+        if kind != "xlsx":
+            problems.append(
+                f"[period] section: only valid for kind xlsx, not {kind} (not supported yet)"
+            )
+            return
+        if period.sheet not in self.detect.required_sheets:
+            problems.append(f"[period] sheet: {period.sheet!r} is not in [detect] required_sheets")
+        allowed = _allowed_sources("xlsx", LAYOUT_KEY_VALUE)
+        for field_name, mapping in period.fields.items():
+            where = f"[period.fields] {field_name}"
+            if field_name not in PERIOD_FIELDS:
+                problems.append(f"{where}: not a period field (start, end)")
+            if mapping.source_kind not in allowed:
+                problems.append(f"{where}: {mapping.source_kind} is not valid for a period")
+            if mapping.sign is not None or mapping.decimals is not None:
+                problems.append(f"{where}: sign and decimals only apply to number fields")
+            if mapping.sheet is not None and mapping.sheet not in self.detect.required_sheets:
+                problems.append(
+                    f"{where}: sheet {mapping.sheet!r} is not in [detect] required_sheets"
+                )
+        for field_name in PERIOD_FIELDS:
+            if field_name not in period.fields:
+                problems.append(f"[period.fields] {field_name}: required field is not mapped")
 
     def _check_kind(self, kind: str, problems: list[str]) -> None:
         det, acc = self.detect, self.account

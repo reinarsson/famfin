@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 # Stored as TEXT for an exact Decimal round trip; floats are rejected. See docs/SPEC.md "Storage".
@@ -48,6 +48,8 @@ batches = Table(
     Column("imported_at", Text, nullable=False),
     Column("counts", Text, nullable=False),
     Column("warnings", Text, nullable=False),
+    Column("period_start", Text),
+    Column("period_end", Text),
     UniqueConstraint("file_sha256", "blueprint_id", "blueprint_version"),
 )
 
@@ -112,6 +114,19 @@ positions = Table(
     Column("batch_id", Text, ForeignKey("batches.id"), nullable=False),
     Column("isin_key", Text, nullable=False),
     PrimaryKeyConstraint("account_id", "as_of", "symbol", "currency", "isin_key"),
+)
+
+valuations = Table(
+    "valuations",
+    metadata,
+    Column("account_id", Text, ForeignKey("accounts.id"), nullable=False),
+    Column("as_of", Text, nullable=False),
+    Column("total_value", DecimalText, nullable=False),
+    Column("currency", Text, nullable=False),
+    Column("cost", DecimalText),
+    Column("cost_currency", Text),
+    Column("batch_id", Text, ForeignKey("batches.id"), nullable=False),
+    PrimaryKeyConstraint("account_id", "as_of"),
 )
 
 snapshot_coverage = Table(

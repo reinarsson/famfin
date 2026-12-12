@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from famfin.domain.model import (
     Account,
+    AccountValuation,
     BalanceSnapshot,
     FxQuote,
     FxRate,
@@ -42,6 +43,8 @@ class ParseResult:
     balances: list[BalanceSnapshot] = field(default_factory=list)
     positions: list[PositionSnapshot] = field(default_factory=list)
     rates: list[FxRate] = field(default_factory=list)
+    valuations: list[AccountValuation] = field(default_factory=list)
+    period: tuple[date, date] | None = None
     # Raw identifiers per file key are never logged, printed or stored, only masked; see
     # docs/SPEC.md S5 and "Import flow".
     account_identifiers: dict[str, str] = field(default_factory=dict)
@@ -97,6 +100,7 @@ class LedgerRepository(Protocol):
         *,
         rates: list[FxRate],
         coverage: list[SnapshotCoverage] | None = None,
+        valuations: list[AccountValuation] | None = None,
     ) -> SaveResult: ...
 
     def batch_exists(self, file_sha256: str, blueprint_id: str, blueprint_version: int) -> bool: ...
@@ -114,6 +118,12 @@ class LedgerRepository(Protocol):
         as_of: date | None = None,
         account_id: str | None = None,
     ) -> list[BalanceSnapshot]: ...
+
+    def get_valuations(
+        self,
+        as_of: date | None = None,
+        account_id: str | None = None,
+    ) -> list[AccountValuation]: ...
 
     def get_coverage(
         self, as_of: date | None = None, kind: SnapshotKind | None = None

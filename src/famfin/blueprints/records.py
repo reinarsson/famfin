@@ -13,6 +13,7 @@ from famfin.blueprints.model import (
     RecordType,
 )
 from famfin.domain.model import (
+    AccountValuation,
     AssetClass,
     BalanceSnapshot,
     FxRate,
@@ -204,6 +205,18 @@ def make_position(values: dict[str, Any], key: str) -> PositionSnapshot:
     )
 
 
+def make_valuation(values: dict[str, Any], key: str) -> AccountValuation:
+    currency = _currency(values)
+    cost = values.get("cost")
+    return AccountValuation(
+        account_id=key,
+        as_of=values["as_of"],
+        total_value=Money(values["total_value"], currency),
+        cost=Money(cost, currency) if cost is not None else None,
+        batch_id="",
+    )
+
+
 def _rate_currency(values: dict[str, Any], name: str) -> str:
     text = values.get(name)
     code = text.strip() if isinstance(text, str) else ""
@@ -242,10 +255,10 @@ def build_rate(values: dict[str, Any]) -> FxRate:
 
 
 def build(
-    record_type: Literal["transactions", "balances", "positions"],
+    record_type: Literal["transactions", "balances", "positions", "valuations"],
     values: dict[str, Any],
     key: str,
-) -> Transaction | BalanceSnapshot | PositionSnapshot:
+) -> Transaction | BalanceSnapshot | PositionSnapshot | AccountValuation:
     _check_required(record_type, values)
     match record_type:
         case "transactions":
@@ -254,3 +267,5 @@ def build(
             return make_balance(values, key)
         case "positions":
             return make_position(values, key)
+        case "valuations":
+            return make_valuation(values, key)

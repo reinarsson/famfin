@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
 
+from famfin.app.report_models import ACCOUNT_VALUE_LABEL, AllocationBucket
 from famfin.domain.model import JOINT_OWNER
 from famfin.ports import Clock
 from famfin.web import formatting
@@ -25,6 +26,8 @@ def build_templates() -> Jinja2Templates:
     environment = Environment(loader=FileSystemLoader(WEB_DIR / "templates"), autoescape=True)
     templates = Jinja2Templates(env=environment)
     environment.globals["JOINT_OWNER"] = JOINT_OWNER
+    environment.globals["ACCOUNT_VALUE_LABEL"] = ACCOUNT_VALUE_LABEL
+    environment.globals["ACCOUNT_VALUATION_BUCKET"] = AllocationBucket.ACCOUNT_VALUATION.value
     filters = environment.filters
     filters["money"] = formatting.money_filter
     filters["quantity"] = formatting.quantity_filter

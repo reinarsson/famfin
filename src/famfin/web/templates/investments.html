@@ -20,11 +20,16 @@
   {% for row in report.rows %}
     <tr>
       <td>{{ row.account_alias }}{{ joint_label(row) }}</td>
+      {% if row.is_valuation %}
+      <td>{{ ACCOUNT_VALUE_LABEL }}</td>
+      <td>{{ ACCOUNT_VALUATION_BUCKET | label }}</td>
+      {% else %}
       <td>{{ row.symbol }}</td>
       <td>{{ row.asset_class.value | label }}</td>
+      {% endif %}
       <td>{{ row.as_of.isoformat() }}</td>
       <td class="num">{{ row.quantity | quantity }}</td>
-      <td class="num">{{ row.price.amount | price }} {{ row.price.currency }}</td>
+      <td class="num">{% if row.price is none %}{{ None | price }}{% else %}{{ row.price.amount | price }} {{ row.price.currency }}{% endif %}</td>
       <td class="num">{{ (row.value.base.amount if row.value.base else None) | money(row.value.native.currency | no_rate(currency)) }}</td>
       <td class="num">{% if row.cost is none %}{{ None | money("no cost basis") }}{% elif row.cost.base is none %}{{ None | money("no exchange rate for the cost") }}{% else %}{{ row.cost.base.amount | money }}{% endif %}</td>
       <td class="num">{{ (row.gain.amount if row.gain else None) | money("no cost basis or no exchange rate") }}</td>

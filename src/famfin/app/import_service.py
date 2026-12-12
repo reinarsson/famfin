@@ -14,6 +14,7 @@ from famfin.blueprints.model import Blueprint
 from famfin.domain.masking import mask_file_name
 from famfin.domain.model import (
     Account,
+    AccountValuation,
     BalanceSnapshot,
     FxRate,
     ImportBatch,
@@ -151,7 +152,11 @@ class ImportService:
             replace(p, account_id=accounts[p.account_id].id, batch_id=batch_id)
             for p in result.positions
         ]
-        _reject_duplicate_snapshots(balances, positions)
+        valuations = [
+            replace(v, account_id=accounts[v.account_id].id, batch_id=batch_id)
+            for v in result.valuations
+        ]
+        _reject_duplicate_snapshots(balances, positions, valuations)
         source_id = _archive_source(accounts, blueprint.blueprint.source, sources)
         rates = _collapse_rates([replace(r, batch_id=batch_id) for r in result.rates])
         pending, stamped = self._build_batch(
@@ -164,10 +169,12 @@ class ImportService:
             balances,
             positions,
             rates,
+            valuations,
+            result.period,
         )
         used = {a.id: a for a in accounts.values()}
         coverage = _snapshot_coverage(
-            balances, positions, set(blueprint.blueprint.produces), batch_id
+            balances, positions, set(blueprint.blueprint.produces), batch_id, valuations
         )
         saved = self._ledger.save_batch(
             pending,
@@ -177,10 +184,11 @@ class ImportService:
             list(used.values()),
             rates=rates,
             coverage=coverage,
+            valuations=valuations,
         )
         batch = _with_saved_counts(pending, saved)
         year = _record_year(
-            [t.booking_date for t in transactions], balances, positions, rates, batch
+            [t.booking_date for t in transactions], balances, positions, rates, valuations, batch
         )
         return self._archive(path, shown, batch, source_id, year)
 
@@ -195,6 +203,8 @@ class ImportService:
         balances: list[BalanceSnapshot],
         positions: list[PositionSnapshot],
         rates: list[FxRate],
+        valuations: list[AccountValuation],
+        period: tuple[date, date] | None,
     ) -> tuple[ImportBatch, list[Transaction]]:
         pending = ImportBatch(
             id=batch_id,
@@ -203,6 +213,7 @@ class ImportService:
             blueprint_id=blueprint.id,
             blueprint_version=blueprint.version,
             imported_at=datetime.now(UTC),
+            period=period,
         )
         stamped = self._dedup.deduplicate(transactions, pending)
         counts = {
@@ -211,6 +222,7 @@ class ImportService:
             "positions": len(positions),
             # Rates are upserted, so every collapsed row is written (inserted or updated).
             "rates": len(rates),
+            "valuations": len(valuations),
         }
         return replace(pending, counts=counts, warnings=tuple(parse_warnings)), stamped
 
@@ -239,22 +251,25 @@ def _with_saved_counts(batch: ImportBatch, saved: SaveResult) -> ImportBatch:
 
 
 # A file with an account's balances but no positions records an empty positions snapshot at the
-# newest date it has for that account (and the reverse); see docs/SPEC.md "Identity rules".
+# newest date it has for that account (and the reverse, and likewise for valuations); see
+# docs/SPEC.md "Identity rules".
 def _snapshot_coverage(
     balances: list[BalanceSnapshot],
     positions: list[PositionSnapshot],
     produced: set[str],
     batch_id: str,
+    valuations: list[AccountValuation],
 ) -> list[SnapshotCoverage]:
     dates: dict[SnapshotKind, dict[str, set[date]]] = {
-        SnapshotKind.BALANCES: defaultdict(set),
-        SnapshotKind.POSITIONS: defaultdict(set),
+        kind: defaultdict(set) for kind in SnapshotKind
     }
     for b in balances:
         dates[SnapshotKind.BALANCES][b.account_id].add(b.as_of)
     for p in positions:
         dates[SnapshotKind.POSITIONS][p.account_id].add(p.as_of)
-    account_ids = set(dates[SnapshotKind.BALANCES]) | set(dates[SnapshotKind.POSITIONS])
+    for v in valuations:
+        dates[SnapshotKind.VALUATIONS][v.account_id].add(v.as_of)
+    account_ids = {account_id for by_account in dates.values() for account_id in by_account}
     covered: list[SnapshotCoverage] = []
     for kind in SnapshotKind:
         if kind.value not in produced:
@@ -262,14 +277,18 @@ def _snapshot_coverage(
         for account_id in sorted(account_ids):
             own = dates[kind][account_id]
             if not own:
-                own = {max(d for by_account in dates.values() for d in by_account[account_id])}
+                own = {
+                    max(d for by_account in dates.values() for d in by_account.get(account_id, ()))
+                }
             covered.extend(SnapshotCoverage(account_id, kind, day, batch_id) for day in sorted(own))
     return covered
 
 
 # Lots are never merged and reasons omit amounts; see docs/SPEC.md "Import flow".
 def _reject_duplicate_snapshots(
-    balances: list[BalanceSnapshot], positions: list[PositionSnapshot]
+    balances: list[BalanceSnapshot],
+    positions: list[PositionSnapshot],
+    valuations: list[AccountValuation],
 ) -> None:
     seen_positions: set[tuple[str, date, str, str, str | None]] = set()
     for p in positions:
@@ -295,6 +314,14 @@ def _reject_duplicate_snapshots(
                 "rows with the same key are not merged"
             )
         seen_balances.add(bal_key)
+    seen_valuations: set[tuple[str, date]] = set()
+    for v in valuations:
+        if (v.account_id, v.as_of) in seen_valuations:
+            raise _ImportFailure(
+                f"duplicate valuation rows as of {v.as_of.isoformat()}; "
+                "rows with the same key are not merged"
+            )
+        seen_valuations.add((v.account_id, v.as_of))
 
 
 # A file without accounts (rates only) is archived under the declared source, else the only
@@ -332,6 +359,7 @@ def _record_year(
     balances: list[BalanceSnapshot],
     positions: list[PositionSnapshot],
     rates: list[FxRate],
+    valuations: list[AccountValuation],
     batch: ImportBatch,
 ) -> int:
     dates = [
@@ -339,5 +367,6 @@ def _record_year(
         *(b.as_of for b in balances),
         *(p.as_of for p in positions),
         *(r.as_of for r in rates),
+        *(v.as_of for v in valuations),
     ]
     return max(dates).year if dates else batch.imported_at.year

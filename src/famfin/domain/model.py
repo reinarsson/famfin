@@ -32,6 +32,7 @@ class AssetClass(enum.StrEnum):
 class SnapshotKind(enum.StrEnum):
     POSITIONS = "positions"
     BALANCES = "balances"
+    VALUATIONS = "valuations"
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,17 @@ class Instrument:
     currency: str
 
 
+# A broker without per-instrument positions reports one total per account and date; unique per
+# (account, as_of), replaced as a whole snapshot. See docs/SPEC.md "Identity rules".
+@dataclass(frozen=True)
+class AccountValuation:
+    account_id: str
+    as_of: date
+    total_value: Money
+    cost: Money | None
+    batch_id: str
+
+
 # An import covered (account, kind, as_of), even with no rows: a sold-out account has an empty
 # positions snapshot. See docs/SPEC.md "Identity rules".
 @dataclass(frozen=True)
@@ -155,3 +167,5 @@ class ImportBatch:
     imported_at: datetime
     counts: dict[str, int] = field(default_factory=dict)
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    # Inclusive first and last day the export covers, when the blueprint declares a [period].
+    period: tuple[date, date] | None = None

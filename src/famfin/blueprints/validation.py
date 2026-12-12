@@ -40,6 +40,12 @@ _GETTERS: dict[str, dict[str, Callable[[Any], Any]]] = {
         "market_value": lambda r: r.market_value.amount,
         "cost_basis": lambda r: r.cost_basis and r.cost_basis.amount,
     },
+    "valuations": {
+        "as_of": lambda r: r.as_of,
+        "total_value": lambda r: r.total_value.amount,
+        "currency": lambda r: r.total_value.currency,
+        "cost": lambda r: r.cost and r.cost.amount,
+    },
     "rates": {
         "as_of": lambda r: r.as_of,
         "from_currency": lambda r: r.from_currency,
@@ -88,6 +94,7 @@ def validate_result(blueprint: Blueprint, result: ParseResult) -> None:
         "balances": result.balances,
         "positions": result.positions,
         "rates": result.rates,
+        "valuations": result.valuations,
     }
     failures: list[str] = []
     # Rates are auxiliary reference data: they must not satisfy min_rows for the main records,

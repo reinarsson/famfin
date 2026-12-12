@@ -76,13 +76,14 @@ def list_batches() -> None:
         if not batches:
             typer.echo("No batches imported yet.")
             return
-        table = Table("Imported at", "File", "Blueprint", "Counts", "Warnings")
+        table = Table("Imported at", "File", "Blueprint", "Period", "Counts", "Warnings")
         for b in batches:
             counts = ", ".join(f"{k}={v}" for k, v in sorted(b.counts.items()))
             table.add_row(
                 b.imported_at.strftime("%Y-%m-%d %H:%M:%S"),
                 b.file_name,
                 f"{b.blueprint_id}@{b.blueprint_version}",
+                f"{b.period[0].isoformat()} to {b.period[1].isoformat()}" if b.period else "",
                 counts,
                 str(len(b.warnings)),
             )
