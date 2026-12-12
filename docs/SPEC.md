@@ -48,7 +48,10 @@ truth; when they disagree, this file wins and the others are updated.
   rejects any path under it.
 - S5 No real identifiers in docs, logs or error messages. Account identifiers are matched by
   suffix and shown masked (for example `****567`).
-- S6 XML is parsed with `defusedxml`.
+- S6 XML is parsed with `defusedxml`. The XML inside xlsx workbooks is parsed by `openpyxl`, which
+  goes through `defusedxml` while `openpyxl.DEFUSEDXML` is true; famfin refuses to read a workbook
+  when that is disabled (for example by `OPENPYXL_DEFUSEDXML=False`). Workbooks are opened read-only and
+  refused above a size limit (20 MiB, and 200 MiB uncompressed).
 - S7 The web UI binds to 127.0.0.1 only and accepts only Host headers `127.0.0.1:<port>` and
   `localhost:<port>` (DNS-rebinding protection, for example Starlette `TrustedHostMiddleware`).
 - S8 AI tooling sees code, blueprints and sanitized samples only, never the famfin home.
@@ -59,7 +62,7 @@ src/famfin/
   domain/        canonical model: Money, Source, Account, Transaction, snapshots, ImportBatch
   ports/         Protocols: FileStore, BlueprintStore, Parser, LedgerRepository, AccountResolver, FxRates,
                  Clock (`today()`, injected so reports are testable)
-  blueprints/    Blueprint model (pydantic), loader, interpreters: delimited, xml
+  blueprints/    Blueprint model (pydantic), loader, interpreters: delimited, xml, xlsx
   parsers/       code parsers for standard formats: camt053
   app/           ImportService, ParserRegistry, processors, ReportService
   adapters/      filesystem store, SQLite repository
@@ -221,7 +224,8 @@ Rules:
 Full format in `docs/blueprints.md`. In short:
 - One TOML file per format version: `<format-id>@<version>.toml`, validated by the `Blueprint`
   pydantic model. `famfin blueprints schema` writes a JSON Schema for editor validation.
-- Kinds: `delimited` (CSV, TSV) and `xml`. PDF is out of scope until a source needs it.
+- Kinds: `delimited` (CSV, TSV), `xml` and `xlsx` (spreadsheet workbooks, read-only, cached cell
+  values). PDF is out of scope until a source needs it.
 - A blueprint declares how to detect its files, how to read them, how to find the account, how
   fields map to the canonical model, and validation rules.
 - Versions are immutable once approved. A changed export gets a new version; old versions stay so

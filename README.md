@@ -20,7 +20,7 @@ The full specification is [docs/SPEC.md](docs/SPEC.md). The blueprint format is
 
 v0.1, the import engine, works today:
 
-- Blueprints for delimited files (CSV, TSV) and XML, with detection, validation and versioning.
+- Blueprints for delimited files (CSV, TSV), XML and xlsx workbooks, with detection, validation and versioning.
 - Import of transactions, balances and positions, with deduplication of overlapping exports.
 - An archive of every imported file.
 - Command-line views of positions and import history.
@@ -191,7 +191,9 @@ Blueprints for an institution's own format belong in a private folder outside th
   inside the famfin home other than `<home>/inbox`.
 - Account identifiers are matched by suffix and only ever shown masked. Error messages never
   contain account identifiers or amounts from an export.
-- XML is parsed with `defusedxml`, with DTDs forbidden.
+- XML is parsed with `defusedxml`, with DTDs forbidden; xlsx workbooks are read through `openpyxl`
+  (read-only, size-limited; parsed through `defusedxml`, and reading is refused if that is
+  disabled).
 - Never commit real exports or the database. Only sanitized samples belong next to blueprints.
 
 See [SECURITY.md](SECURITY.md) for reporting a vulnerability.

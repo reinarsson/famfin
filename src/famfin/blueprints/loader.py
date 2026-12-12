@@ -11,6 +11,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from famfin.blueprints.model import Blueprint
+from famfin.blueprints.xlsx import WorkbookRefused, open_workbook
 from famfin.blueprints.xml import parse_xml_text
 
 BUILTIN_DIR = Path(__file__).parent / "builtin"
@@ -142,6 +143,8 @@ def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
     det = blueprint.detect
     if not fnmatchcase(path.name.lower(), det.filename_glob.lower()):
         return "file name does not match the glob"
+    if blueprint.kind == "xlsx":
+        return _xlsx_mismatch(det.required_sheets, path)
     try:
         text = path.read_bytes().decode(det.encoding)
     except UnicodeDecodeError:
@@ -179,4 +182,15 @@ def _mismatch(blueprint: Blueprint, path: Path) -> str | None:
                 return "a required path is missing"
     except (SyntaxError, KeyError, ValueError, TypeError, IndexError):
         return "invalid element path in the blueprint"
+    return None
+
+
+def _xlsx_mismatch(required_sheets: list[str], path: Path) -> str | None:
+    try:
+        with open_workbook(path) as workbook:
+            names = set(workbook.sheetnames)
+    except WorkbookRefused as exc:
+        return str(exc)
+    if not set(required_sheets) <= names:
+        return "a required sheet is missing"
     return None

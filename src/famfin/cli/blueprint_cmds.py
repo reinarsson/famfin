@@ -10,8 +10,10 @@ from famfin.blueprints.canonical import to_json
 from famfin.blueprints.delimited import DelimitedParser
 from famfin.blueprints.loader import BlueprintLoader
 from famfin.blueprints.model import Blueprint
+from famfin.blueprints.xlsx import XlsxParser
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.home_cmds import open_home
+from famfin.ports import Parser
 
 DirOption = Annotated[
     list[Path] | None,
@@ -128,7 +130,12 @@ def blueprints_test(
     if not file.is_file():
         typer.echo("The file to parse does not exist.", err=True)
         raise typer.Exit(1)
-    parser = DelimitedParser() if bp.kind == "delimited" else XmlParser()
+    parsers: dict[str, Parser] = {
+        "delimited": DelimitedParser(),
+        "xml": XmlParser(),
+        "xlsx": XlsxParser(),
+    }
+    parser = parsers[bp.kind]
     try:
         result = parser.parse(file, bp)
     except ValueError as exc:

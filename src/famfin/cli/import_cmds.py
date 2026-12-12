@@ -14,6 +14,7 @@ from famfin.app.import_service import ImportOutcome, ImportService
 from famfin.app.positions import PositionListing
 from famfin.app.registry import ParserRegistry
 from famfin.blueprints.delimited import DelimitedParser
+from famfin.blueprints.xlsx import XlsxParser
 from famfin.blueprints.xml import XmlParser
 from famfin.cli.blueprint_cmds import (
     DirOption,
@@ -25,7 +26,7 @@ from famfin.cli.home_cmds import cli_errors, open_home
 from famfin.config.inbox import ResolvedInbox, checked_inbox
 from famfin.ports import Parser
 
-_PARSERS: list[Parser] = [DelimitedParser(), XmlParser()]
+_PARSERS: list[Parser] = [DelimitedParser(), XmlParser(), XlsxParser()]
 
 
 def _describe(outcome: ImportOutcome) -> str:

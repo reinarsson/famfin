@@ -154,7 +154,7 @@ def test_xml_kind_rules(bdir: Path) -> None:
     write(bdir, "example-broker-xml@1.toml", broken)
     text = "\n".join(load_errors(bdir))
     for needle in (
-        "[read] section: only valid for kind delimited",
+        "[read] section: only valid for kinds delimited and xlsx",
         "[detect] header_contains: only valid for kind delimited",
         "[detect] root_element: required for kind xml",
         "[account] column: only valid for kind delimited",
