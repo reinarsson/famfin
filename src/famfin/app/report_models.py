@@ -17,6 +17,14 @@ class HoldingType(enum.StrEnum):
     CASH = "cash"
 
 
+# Source id of an amount whose account is known to neither the ledger nor the configuration.
+UNKNOWN_SOURCE = "unknown"
+
+
+class UnknownSourceError(LookupError):
+    """The requested source is neither configured nor known to the ledger."""
+
+
 #: Row label of an account valuation in the investments view; see docs/SPEC.md "Views".
 ACCOUNT_VALUE_LABEL = "account value"
 
@@ -41,8 +49,16 @@ class Converted:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SourceTab:
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class HoldingRow:
     account_alias: str
+    source_id: str
+    source_name: str
     owner: str
     symbol: str
     isin: str | None
@@ -77,6 +93,8 @@ class Holdings:
     warnings: list[str]
     data_as_of: date | None
     stale_accounts: list[str]
+    # Sources with a holding row in the member view (not narrowed by the source filter), by name.
+    tabs: list[SourceTab]
 
 
 @dataclass(frozen=True, kw_only=True)

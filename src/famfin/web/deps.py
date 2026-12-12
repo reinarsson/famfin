@@ -19,7 +19,9 @@ class ReportsPort(Protocol):
         self, start: date | None = None, end: date | None = None, member: str | None = None
     ) -> list[NetWorthPoint]: ...
 
-    def holdings(self, as_of: date | None = None, member: str | None = None) -> Holdings: ...
+    def holdings(
+        self, as_of: date | None = None, member: str | None = None, *, source: str | None = None
+    ) -> Holdings: ...
 
     def cash(self, as_of: date | None = None, member: str | None = None) -> CashView: ...
 
@@ -57,8 +59,14 @@ def get_member(request: Request, member: Annotated[str | None, Query()] = None) 
     return member
 
 
+# The source id is validated by the report service, which knows the sources; see errors.py.
+def get_source(source: Annotated[str | None, Query()] = None) -> str | None:
+    return source
+
+
 ReportsDep = Annotated[ReportsPort, Depends(get_reports)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 TemplatesDep = Annotated[Jinja2Templates, Depends(get_templates)]
 BaseCurrencyDep = Annotated[str, Depends(get_base_currency)]
 MemberDep = Annotated[str | None, Depends(get_member)]
+SourceDep = Annotated[str | None, Depends(get_source)]
