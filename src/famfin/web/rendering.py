@@ -22,6 +22,7 @@ def render_page(
     today: date,
     report: Report,
     member: str | None = None,
+    source: str | None = None,
     **extra: object,
 ) -> HTMLResponse:
     members: tuple[str, ...] = request.app.state.members
@@ -34,6 +35,8 @@ def render_page(
         "members": members,
         # The selection travels as a query string on every link; absent means the household.
         "member_query": "" if member is None else "?" + urlencode({"member": member}),
+        # Only the investments page takes a source; the member links keep it there.
+        "source": source,
         "page_path": request.url.path,
         **extra,
     }

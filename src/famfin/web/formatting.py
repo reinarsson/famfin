@@ -77,6 +77,17 @@ def percent_filter(ratio: Decimal | None, missing: str = "no value available") -
     return _missing(missing) if ratio is None else format_percent(ratio)
 
 
+GAIN_POSITIVE_CLASS = "gain-pos"
+GAIN_NEGATIVE_CLASS = "gain-neg"
+
+
+# The sign is also in the text, so colour is never the only signal.
+def gain_class_filter(value: Decimal | None) -> str:
+    if value is None or value == 0:
+        return ""
+    return GAIN_POSITIVE_CLASS if value > 0 else GAIN_NEGATIVE_CLASS
+
+
 def no_rate_filter(currency: str, base_currency: str) -> str:
     return f"no exchange rate {currency}/{base_currency}; not included"
 

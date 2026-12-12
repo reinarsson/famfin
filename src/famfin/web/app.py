@@ -35,6 +35,7 @@ def build_templates() -> Jinja2Templates:
     filters["percent"] = formatting.percent_filter
     filters["age"] = formatting.age_filter
     filters["label"] = formatting.label_filter
+    filters["gain_class"] = formatting.gain_class_filter
     filters["no_rate"] = formatting.no_rate_filter
     return templates
 

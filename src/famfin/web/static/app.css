@@ -29,3 +29,22 @@ td.empty { color: var(--muted); text-align: center; }
 .chart-box { position: relative; height: 320px; max-width: 100%; }
 nav.selector { margin-top: 0.4rem; font-size: 0.9rem; }
 .joint { color: var(--muted); font-size: 0.85em; margin-left: 0.4rem; }
+nav.tabs { margin: 0.75rem 0; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+.gain-pos { color: #1a7f37; }
+.gain-neg { color: #c23b3b; }
+.pie-section { margin: 1rem 0; }
+.pie-box { position: relative; height: 280px; max-width: 420px; }
+.pie-legend { list-style: none; padding: 0; margin: 0.5rem 0; font-variant-numeric: tabular-nums; }
+.swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.5rem; border-radius: 2px; }
+.swatch-0 { background: #1f5fbf; }
+.swatch-1 { background: #e07b00; }
+.swatch-2 { background: #2a9d5c; }
+.swatch-3 { background: #b5338a; }
+.swatch-4 { background: #00a3b5; }
+.swatch-5 { background: #c23b3b; }
+.swatch-6 { background: #7a5cc7; }
+.swatch-7 { background: #8a9a00; }
+.swatch-8 { background: #d4a000; }
+.swatch-9 { background: #3f6f8f; }
+.swatch-10 { background: #a0522d; }
+.swatch-other { background: #9aa3ad; }
