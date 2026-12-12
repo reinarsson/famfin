@@ -361,6 +361,26 @@ Local web pages, read-only on the ledger.
 - Investments: holdings per account with symbol, quantity, price, value in base currency, cost,
   unrealized gain (amount and %; empty when the source gives no cost basis) and share of
   portfolio. Allocation by asset class and by currency.
+  - Gain colours: gain amount and gain % have the CSS class `gain-pos` above zero and `gain-neg`
+    below zero, chosen on the server from the Decimal sign; zero or empty is neutral. The minus
+    sign stays, so colour is never the only signal.
+  - Source tabs: "All" (default) first, then one tab per source with at least one holding row
+    (positions or an account valuation) in the current member view, ordered by source name and
+    labelled with the configured name (the id when the name is unknown). Tabs are plain links
+    `/investments?source=<id>` that keep `member`; on this page the member links keep `source`
+    (other pages do not take it). A `source` that is neither configured nor known to the ledger
+    gets 404 with a fixed message that does not echo the input; a known source with no holdings in
+    the view shows an empty state. The report service does the filtering (`holdings(..., source=)`):
+    total, rows, allocations, warnings, stale list, data-as-of and share of portfolio cover only
+    that source's accounts. Each row names its source in a "held at" column.
+  - Pie chart per tab: one slice per holding row by base value, largest first, labelled with the
+    symbol (the account alias for an account valuation row). Rows without a base value (no rate)
+    and rows with a value of zero or less are left out, each group with a note ("N holdings
+    without a rate are not shown"). With more than 12 rows (`MAX_PIE_SLICES`) the 11 largest stay
+    and the rest are grouped into one "Other" slice. Tooltips and legend show server-formatted
+    amount and percentage; the data reaches the page as a `<script type="application/json">`
+    block read by a static script, so the CSP is unchanged (no inline script). Colours come from
+    a fixed palette in `app.css`. Without JavaScript the table holds everything.
 - Account valuations: for an account with a covered valuation on or before the date shown, the
   valuation is the account's value and wins over everything else stored for it:
   - Net worth counts `total_value` only, never plus the account's balance. By type, cash is the
