@@ -22,7 +22,7 @@
   <div class="pie-box"><canvas id="holdings-pie" role="img" aria-label="Pie chart of holdings by value"></canvas></div>
   <ul class="pie-legend">
     {% for slice in pie.slices %}
-    <li><span class="swatch {{ "swatch-other" if slice.is_other else "swatch-" ~ loop.index0 }}"></span>{{ slice.tooltip }}</li>
+    <li><span class="swatch {{ slice.swatch_class }}"></span>{{ slice.tooltip }}</li>
     {% endfor %}
   </ul>
   <script type="application/json" id="pie-data">{{ pie_data | tojson }}</script>

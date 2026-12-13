@@ -341,6 +341,18 @@ def test_pie_data_exactly_the_cap_has_no_other_slice(client: TestClient, seed: S
     assert len(labels) == MAX_PIE_SLICES and "Other" not in labels
 
 
+def test_pie_swatch_classes_every_slice_class_has_a_rule_in_the_stylesheet(
+    client: TestClient, seed: Seed
+) -> None:
+    seed([position(A_ANN, f"S{n:02d}", str(n * 10)) for n in range(1, 13)])
+    slices = slices_of(client.get("/investments").text)
+    assert [s["swatch_class"] for s in slices] == [f"swatch-{i}" for i in range(MAX_PIE_SLICES)]
+    defined = set(re.findall(r"\.(swatch-[\w]+)\s*\{", client.get("/static/app.css").text))
+    assert {f"swatch-{i}" for i in range(MAX_PIE_SLICES)} | {"swatch-other"} <= defined
+    page = client.get("/investments").text
+    assert f'class="swatch swatch-{MAX_PIE_SLICES - 1}"' in page
+
+
 def test_pie_data_rows_without_rate_or_with_non_positive_value_are_left_out_with_notes(
     client: TestClient, seed: Seed
 ) -> None:

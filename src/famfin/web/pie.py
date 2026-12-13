@@ -18,6 +18,8 @@ class PieSlice:
     value: str
     tooltip: str
     is_other: bool = False
+    # Index into the palette in app.css; the single place the class name is built.
+    swatch_class: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,9 +47,24 @@ def _notes(unrated: int, non_positive: int) -> list[str]:
     return notes
 
 
-def _slice(label: str, value: Decimal, total: Decimal, currency: str, *, other: bool) -> PieSlice:
+OTHER_SWATCH_CLASS = "swatch-other"
+
+
+def swatch_class(index: int) -> str:
+    return f"swatch-{index}"
+
+
+def _slice(
+    label: str, value: Decimal, total: Decimal, currency: str, *, index: int, other: bool
+) -> PieSlice:
     text = f"{label}: {format_amount(value)} {currency} ({format_percent(value / total)})"
-    return PieSlice(label=label, value=str(value), tooltip=text, is_other=other)
+    return PieSlice(
+        label=label,
+        value=str(value),
+        tooltip=text,
+        is_other=other,
+        swatch_class=OTHER_SWATCH_CLASS if other else swatch_class(index),
+    )
 
 
 # One slice per holding by base value, largest first; the smallest merge into "Other" past the cap.
@@ -63,11 +80,14 @@ def build_pie(rows: list[HoldingRow], currency: str) -> PieData:
             entries.append((_label(row), row.value.base.amount))
     entries.sort(key=lambda entry: entry[1], reverse=True)
     total = sum((amount for _, amount in entries), Decimal(0))
-    slices = [_slice(label, amount, total, currency, other=False) for label, amount in entries]
+    slices = [
+        _slice(label, amount, total, currency, index=i, other=False)
+        for i, (label, amount) in enumerate(entries)
+    ]
     if len(entries) > MAX_PIE_SLICES:
         rest = sum((amount for _, amount in entries[MAX_PIE_SLICES - 1 :]), Decimal(0))
         slices = [
             *slices[: MAX_PIE_SLICES - 1],
-            _slice(OTHER_LABEL, rest, total, currency, other=True),
+            _slice(OTHER_LABEL, rest, total, currency, index=MAX_PIE_SLICES - 1, other=True),
         ]
     return PieData(currency=currency, slices=slices, notes=_notes(unrated, non_positive))
