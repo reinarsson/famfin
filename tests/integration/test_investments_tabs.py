@@ -163,7 +163,7 @@ def test_investments_page_source_without_holdings_has_no_tab(
     assert "D None" not in names and "broker-d" not in names
 
 
-def test_investments_page_unconfigured_source_name_falls_back_to_the_id(
+def test_investments_page_unconfigured_source_name_shows_the_id(
     ledger: SqliteLedgerRepository, seed: Seed
 ) -> None:
     two_sources(seed)
@@ -222,7 +222,9 @@ def test_investments_page_member_view_lists_only_sources_with_rows_for_the_membe
     assert "/investments?source=broker-b&amp;member=bob" in page
 
 
-def test_other_pages_member_links_do_not_carry_a_source(client: TestClient, seed: Seed) -> None:
+def test_member_links_other_pages_given_source_param_carry_no_source(
+    client: TestClient, seed: Seed
+) -> None:
     two_sources(seed)
     assert "source=" not in client.get("/cash?source=broker-a").text
     assert "source=" not in client.get("/?source=broker-a").text
@@ -249,7 +251,7 @@ def test_investments_page_known_source_without_holdings_shows_empty_state(
     assert 'id="pie-data"' not in page and "investments.js" not in page
 
 
-def test_investments_page_configured_source_with_no_data_is_known(
+def test_investments_page_configured_source_without_data_returns_200(
     client: TestClient, seed: Seed
 ) -> None:
     two_sources(seed)
@@ -285,7 +287,9 @@ def test_investments_page_gain_cells_get_sign_classes(client: TestClient, seed: 
     assert 'class="num "' in row_of(page, "FLT")
 
 
-def test_investments_page_valuation_gain_is_coloured(client: TestClient, seed: Seed) -> None:
+def test_investments_page_valuation_loss_gets_negative_class(
+    client: TestClient, seed: Seed
+) -> None:
     valuation = AccountValuation(
         C_MANAGED.id, TODAY, Money(Decimal("90"), "CHF"), Money(Decimal("100"), "CHF"), "b1"
     )
@@ -341,7 +345,7 @@ def test_pie_data_exactly_the_cap_has_no_other_slice(client: TestClient, seed: S
     assert len(labels) == MAX_PIE_SLICES and "Other" not in labels
 
 
-def test_pie_swatch_classes_every_slice_class_has_a_rule_in_the_stylesheet(
+def test_pie_swatch_classes_twelve_slices_each_have_a_stylesheet_rule(
     client: TestClient, seed: Seed
 ) -> None:
     seed([position(A_ANN, f"S{n:02d}", str(n * 10)) for n in range(1, 13)])
@@ -372,7 +376,7 @@ def test_pie_data_rows_without_rate_or_with_non_positive_value_are_left_out_with
     assert "NOR" in page and "NEG" in page  # the table still holds everything
 
 
-def test_pie_data_single_excluded_holding_note_is_singular(client: TestClient, seed: Seed) -> None:
+def test_pie_data_one_excluded_holding_note_is_singular(client: TestClient, seed: Seed) -> None:
     seed([position(A_ANN, "OKK", "100"), position(A_ANN, "NOR", "50", currency="EUR")])
     assert "1 holding without a rate is not shown" in client.get("/investments").text
 
@@ -395,7 +399,7 @@ def test_pie_data_account_valuation_row_is_a_slice_labelled_by_alias(
     assert [(s["label"], s["value"]) for s in slices] == [("C Managed", "500"), ("AAA", "100")]
 
 
-def test_pie_data_valued_in_other_currency_uses_the_base_value(
+def test_pie_data_foreign_currency_holding_uses_the_base_value(
     client: TestClient, seed: Seed
 ) -> None:
     seed(
@@ -421,6 +425,57 @@ def test_investments_page_security_headers_present_and_no_inline_script(
     assert "https://" not in page and "http://" not in page
 
 
-def test_investments_script_is_served_and_free_of_urls(client: TestClient) -> None:
+def test_static_investments_script_requested_returns_200_without_urls(client: TestClient) -> None:
     response = client.get("/static/investments.js")
     assert response.status_code == 200 and "http" not in response.text
+
+
+def test_pie_data_markup_in_labels_cannot_close_the_data_block_and_round_trips(
+    client: TestClient, seed: Seed
+) -> None:
+    seed([position(A_ANN, "S</script>&", "100")])
+    page = client.get("/investments").text
+    block = re.search(r'<script type="application/json" id="pie-data">.*?</script>', page, re.S)
+    assert block is not None and block.group(0).count("</script>") == 1
+    assert page.count("</script>") == 3
+    assert [s["label"] for s in slices_of(page)] == ["S</script>&"]
+    assert "S</script>&" not in page
+
+
+def test_pie_data_valuation_alias_with_markup_round_trips(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    tricky = Account("fund-c-x", "fund-c", "</script> & <b>", "ann", "CHF", "managed")
+    valuation = AccountValuation(tricky.id, TODAY, Money(Decimal("5"), "CHF"), None, "b1")
+    ledger.save_batch(
+        batch(1, sha="1" * 64), [], [], [], [tricky], rates=[], valuations=[valuation]
+    )
+    reports = ReportService(ledger, LedgerFxRates(ledger), "CHF", FixedClock(), [tricky])
+    with TestClient(create_app(reports, FixedClock(), "CHF", port=PORT), base_url=LOCAL) as c:
+        page = c.get("/investments").text
+    assert [s["label"] for s in slices_of(page)] == ["</script> & <b>"]
+    assert page.count("</script>") == 3
+
+
+def test_investments_page_configured_source_named_unknown_does_not_merge_with_unknown_accounts(
+    ledger: SqliteLedgerRepository,
+) -> None:
+    configured = Account("unknown-acc", "unknown", "Cfg", "ann", "CHF", "brokerage")
+    stray = Account("stray", "gone", "Stray", "ann", "CHF", "brokerage")
+    ledger.save_batch(
+        batch(1, sha="1" * 64),
+        [],
+        [],
+        [position(configured, "CFG", "100"), position(stray, "STR", "50")],
+        [configured, stray],
+        rates=[],
+    )
+    reports = ReportService(
+        ledger, LedgerFxRates(ledger), "CHF", FixedClock(), [configured], {"unknown": "Named"}
+    )
+    holdings = reports.holdings(TODAY)
+    by_symbol = {row.symbol: (row.source_id, row.source_name) for row in holdings.rows}
+    assert by_symbol["CFG"] == ("unknown", "Named")
+    assert by_symbol["STR"] == ("gone", "gone")
+    assert [(t.id, t.name) for t in holdings.tabs] == [("unknown", "Named"), ("gone", "gone")]
+    assert [r.symbol for r in reports.holdings(TODAY, source="unknown").rows] == ["CFG"]

@@ -6,12 +6,12 @@
   <h2>Investments</h2>
   <p class="big">{{ total(report.total, report.complete) }}</p>
 </section>
-{% if report.tabs or source %}
+{% if report.tabs or source is not none %}
 {% set member_part = "member=" ~ (member | urlencode) if member else "" %}
 <nav class="tabs" aria-label="Source">
-  <a href="/investments{{ "?" ~ member_part if member_part }}"{% if not source %} class="active" aria-current="page"{% endif %}>All</a>
+  <a href="{{ page_path }}{{ "?" ~ member_part if member_part }}"{% if source is none %} class="active" aria-current="page"{% endif %}>All</a>
   {% for tab in report.tabs %}
-  <a href="/investments?source={{ tab.id | urlencode }}{{ "&" ~ member_part if member_part }}"{% if tab.id == source %} class="active" aria-current="page"{% endif %}>{{ tab.name }}</a>
+  <a href="{{ page_path }}?source={{ tab.id | urlencode }}{% if member_part %}&amp;{{ member_part }}{% endif %}"{% if tab.id == source %} class="active" aria-current="page"{% endif %}>{{ tab.name }}</a>
   {% endfor %}
 </nav>
 {% endif %}
@@ -62,7 +62,7 @@
       <td class="num">{{ row.share | percent("no exchange rate") }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="12" class="empty">{% if source %}No holdings for this source{% else %}No positions imported{% endif %}</td></tr>
+    <tr><td colspan="12" class="empty">{% if source is not none %}No holdings for this source{% else %}No positions imported{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
