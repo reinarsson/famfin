@@ -9,6 +9,7 @@ from decimal import Decimal
 from famfin.app.report_models import (
     STALE_AFTER_DAYS,
     UNKNOWN_SOURCE,
+    UNKNOWN_SOURCE_NAME,
     AllocationBucket,
     CashRow,
     CashView,
@@ -370,12 +371,48 @@ class ReportService:
             points.append(NetWorthPoint(as_of=day, total=worth.total, complete=worth.complete))
         return points
 
-    def _source_of(self, account_id: str, accounts: dict[str, Account]) -> str:
-        account = accounts.get(account_id)
+    @staticmethod
+    def _source_id(account: Account | None) -> str:
         return account.source_id if account else UNKNOWN_SOURCE
 
+    def _source_of(self, account_id: str, accounts: dict[str, Account]) -> str:
+        return self._source_id(accounts.get(account_id))
+
     def _source_name(self, source_id: str) -> str:
+        if source_id == UNKNOWN_SOURCE:
+            return UNKNOWN_SOURCE_NAME
         return self._source_names.get(source_id, source_id)
+
+    def _source_tabs(
+        self,
+        valuations: list[tuple[AccountValuation, Decimal]],
+        positions: list[tuple[PositionSnapshot, Decimal]],
+        accounts: dict[str, Account],
+    ) -> list[SourceTab]:
+        ids = {self._source_of(v.account_id, accounts) for v, _ in valuations} | {
+            self._source_of(p.account_id, accounts) for p, _ in positions
+        }
+        return sorted(
+            (SourceTab(id=i, name=self._source_name(i)) for i in ids),
+            key=lambda tab: (tab.name, tab.id),
+        )
+
+    # A source is known when configured, held by a ledger account or shown as a tab.
+    def _narrow_to_source(
+        self,
+        valuations: list[tuple[AccountValuation, Decimal]],
+        positions: list[tuple[PositionSnapshot, Decimal]],
+        accounts: dict[str, Account],
+        tabs: list[SourceTab],
+        source: str,
+    ) -> tuple[list[tuple[AccountValuation, Decimal]], list[tuple[PositionSnapshot, Decimal]]]:
+        known = {a.source_id for a in accounts.values()} | set(self._source_names)
+        if source not in known | {tab.id for tab in tabs}:
+            raise UnknownSourceError(source)
+        return (
+            [(v, w) for v, w in valuations if self._in_source(v.account_id, accounts, source)],
+            [(p, w) for p, w in positions if self._in_source(p.account_id, accounts, source)],
+        )
 
     def holdings(
         self, as_of: date | None = None, member: str | None = None, *, source: str | None = None
@@ -385,23 +422,11 @@ class ReportService:
         valuations = self._scoped_valuations(day, accounts, member)
         valued = {v.account_id for v, _ in valuations}
         positions = self._scoped_positions(day, accounts, member, valued)
-        tab_ids = {self._source_of(v.account_id, accounts) for v, _ in valuations} | {
-            self._source_of(p.account_id, accounts) for p, _ in positions
-        }
-        tabs = sorted(
-            (SourceTab(id=i, name=self._source_name(i)) for i in tab_ids),
-            key=lambda tab: (tab.name, tab.id),
-        )
+        tabs = self._source_tabs(valuations, positions, accounts)
         if source is not None:
-            known = {a.source_id for a in accounts.values()} | set(self._source_names) | tab_ids
-            if source not in known:
-                raise UnknownSourceError(source)
-            valuations = [
-                (v, w) for v, w in valuations if self._in_source(v.account_id, accounts, source)
-            ]
-            positions = [
-                (p, w) for p, w in positions if self._in_source(p.account_id, accounts, source)
-            ]
+            valuations, positions = self._narrow_to_source(
+                valuations, positions, accounts, tabs, source
+            )
         collector = _Collector(warnings=[])
         splits = [self._split_valuation(v, w, collector) for v, w in valuations]
         converted = [
@@ -471,6 +496,7 @@ class ReportService:
         account_share: Decimal | None,
     ) -> HoldingRow:
         valuation, invested = split.valuation, split.invested
+        source_id = self._source_id(account)
         value = replace(split.total, base=invested)
         cost: Converted | None = None
         gain = None
@@ -488,8 +514,8 @@ class ReportService:
             share = invested.amount / total.amount
         return HoldingRow(
             account_alias=account.alias if account else valuation.account_id,
-            source_id=account.source_id if account else UNKNOWN_SOURCE,
-            source_name=self._source_name(account.source_id if account else UNKNOWN_SOURCE),
+            source_id=source_id,
+            source_name=self._source_name(source_id),
             owner=account.owner if account else UNKNOWN_OWNER,
             symbol="",
             isin=None,
@@ -515,6 +541,7 @@ class ReportService:
         collector: _Collector,
         account_share: Decimal | None,
     ) -> HoldingRow:
+        source_id = self._source_id(account)
         cost = (
             None
             if position.cost_basis is None
@@ -528,8 +555,8 @@ class ReportService:
             share = value.base.amount / total.amount
         return HoldingRow(
             account_alias=account.alias if account else position.account_id,
-            source_id=account.source_id if account else UNKNOWN_SOURCE,
-            source_name=self._source_name(account.source_id if account else UNKNOWN_SOURCE),
+            source_id=source_id,
+            source_name=self._source_name(source_id),
             owner=account.owner if account else UNKNOWN_OWNER,
             symbol=position.instrument.symbol,
             isin=position.instrument.isin,

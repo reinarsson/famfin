@@ -17,8 +17,10 @@ class HoldingType(enum.StrEnum):
     CASH = "cash"
 
 
-# Source id of an amount whose account is known to neither the ledger nor the configuration.
-UNKNOWN_SOURCE = "unknown"
+# Source id of an amount whose account is known to neither the ledger nor the configuration. Empty
+# so it cannot collide with a configured source id.
+UNKNOWN_SOURCE = ""
+UNKNOWN_SOURCE_NAME = "unknown source"
 
 
 class UnknownSourceError(LookupError):
