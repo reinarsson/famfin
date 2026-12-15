@@ -6,11 +6,35 @@
   <h2>Investments</h2>
   <p class="big">{{ total(report.total, report.complete) }}</p>
 </section>
+{% if report.tabs or source is not none %}
+{% set member_part = "member=" ~ (member | urlencode) if member else "" %}
+<nav class="tabs" aria-label="Source">
+  <a href="{{ page_path }}{{ "?" ~ member_part if member_part }}"{% if source is none %} class="active" aria-current="page"{% endif %}>All</a>
+  {% for tab in report.tabs %}
+  <a href="{{ page_path }}?source={{ tab.id | urlencode }}{% if member_part %}&amp;{{ member_part }}{% endif %}"{% if tab.id == source %} class="active" aria-current="page"{% endif %}>{{ tab.name }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if report.rows %}
+<section class="pie-section">
+  <h3>Value by holding</h3>
+  {% if pie.slices %}
+  <div class="pie-box"><canvas id="holdings-pie" role="img" aria-label="Pie chart of holdings by value"></canvas></div>
+  <ul class="pie-legend">
+    {% for slice in pie.slices %}
+    <li><span class="swatch {{ slice.swatch_class }}"></span>{{ slice.tooltip }}</li>
+    {% endfor %}
+  </ul>
+  <script type="application/json" id="pie-data">{{ pie_data | tojson }}</script>
+  {% endif %}
+  {% for note in pie.notes %}<p class="note">{{ note }}</p>{% endfor %}
+</section>
+{% endif %}
 <table class="wide">
   <caption>Holdings</caption>
   <thead>
     <tr>
-      <th>Account</th><th>Symbol</th><th>Class</th><th>As of</th>
+      <th>Account</th><th>Held at</th><th>Symbol</th><th>Class</th><th>As of</th>
       <th class="num">Quantity</th><th class="num">Price</th>
       <th class="num">Value ({{ currency }})</th><th class="num">Cost ({{ currency }})</th>
       <th class="num">Gain ({{ currency }})</th><th class="num">Gain %</th><th class="num">Share</th>
@@ -20,6 +44,7 @@
   {% for row in report.rows %}
     <tr>
       <td>{{ row.account_alias }}{{ joint_label(row) }}</td>
+      <td>{{ row.source_name }}</td>
       {% if row.is_valuation %}
       <td>{{ ACCOUNT_VALUE_LABEL }}</td>
       <td>{{ ACCOUNT_VALUATION_BUCKET | label }}</td>
@@ -32,12 +57,12 @@
       <td class="num">{% if row.price is none %}{{ None | price }}{% else %}{{ row.price.amount | price }} {{ row.price.currency }}{% endif %}</td>
       <td class="num">{{ (row.value.base.amount if row.value.base else None) | money(row.value.native.currency | no_rate(currency)) }}</td>
       <td class="num">{% if row.cost is none %}{{ None | money("no cost basis") }}{% elif row.cost.base is none %}{{ None | money("no exchange rate for the cost") }}{% else %}{{ row.cost.base.amount | money }}{% endif %}</td>
-      <td class="num">{{ (row.gain.amount if row.gain else None) | money("no cost basis or no exchange rate") }}</td>
-      <td class="num">{{ row.gain_pct | percent("no cost basis or no exchange rate") }}</td>
+      <td class="num {{ (row.gain.amount if row.gain else None) | gain_class }}">{{ (row.gain.amount if row.gain else None) | money("no cost basis or no exchange rate") }}</td>
+      <td class="num {{ row.gain_pct | gain_class }}">{{ row.gain_pct | percent("no cost basis or no exchange rate") }}</td>
       <td class="num">{{ row.share | percent("no exchange rate") }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="11" class="empty">No positions imported</td></tr>
+    <tr><td colspan="12" class="empty">{% if source is not none %}No holdings for this source{% else %}No positions imported{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -45,4 +70,8 @@
   {{ breakdown("Allocation by asset class", report.by_asset_class, currency, report.complete) }}
   {{ breakdown("Allocation by currency", report.by_currency, currency, report.complete) }}
 </section>
+{% if pie.slices %}
+<script src="/static/chart.umd.min.js"></script>
+<script src="/static/investments.js"></script>
+{% endif %}
 {% endblock %}

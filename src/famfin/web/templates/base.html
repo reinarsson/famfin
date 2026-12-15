@@ -16,9 +16,9 @@
     </nav>
     {% if members %}
     <nav class="selector" aria-label="View">
-      <a href="{{ page_path }}"{% if not member %} class="active" aria-current="page"{% endif %}>Household</a>
+      <a href="{{ page_path }}{% if source is not none %}?source={{ source | urlencode }}{% endif %}"{% if not member %} class="active" aria-current="page"{% endif %}>Household</a>
       {% for name in members %}
-      <a href="{{ page_path }}?member={{ name | urlencode }}"{% if name == member %} class="active" aria-current="page"{% endif %}>{{ name }}</a>
+      <a href="{{ page_path }}?member={{ name | urlencode }}{% if source is not none %}&amp;source={{ source | urlencode }}{% endif %}"{% if name == member %} class="active" aria-current="page"{% endif %}>{{ name }}</a>
       {% endfor %}
     </nav>
     {% endif %}

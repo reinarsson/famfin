@@ -19,7 +19,12 @@ def run_serve(port: int) -> None:
         config = home.config()
         repo = home.repo()
         reports = ReportService(
-            repo, LedgerFxRates(repo), config.base_currency, SystemClock(), config.accounts
+            repo,
+            LedgerFxRates(repo),
+            config.base_currency,
+            SystemClock(),
+            config.accounts,
+            {source.id: source.name for source in config.sources},
         )
         app = create_app(
             reports,

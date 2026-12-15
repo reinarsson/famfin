@@ -94,7 +94,7 @@ currency = "USD"
 match = "9012"          # the last digits of the account identifier, never the full number
 ```
 
-An account shared by the household sets `owner = "joint"` and may add `share = 0.5` (the part counted in each member's view; default 0.5). Pages have a Household/member selector (`?member=<name>`).
+An account shared by the household sets `owner = "joint"` and may add `share = 0.5` (the part counted in each member's view; default 0.5). Pages have a Household/member selector (`?member=<name>`). The Investments page has a tab per source (`?source=<id>`), gain colours and a pie chart of the holdings by value.
 
 famfin links each account in an export to a configured account by matching the end of its
 identifier against `match`. Exactly one account must match: no match, or a match with several
@@ -136,7 +136,7 @@ uv run famfin batches list                            # import history, newest f
 | `famfin import [<file>] [--blueprint id@n]` | Import every file in the inbox, or one file. `--blueprint` skips detection. Exits 1 if any file failed. |
 | `famfin batches list` | List the imported files with blueprint, record counts and number of warnings. |
 | `famfin show positions [--date YYYY-MM-DD] [--account alias]` | Show holdings: quantity, price, market value. |
-| `famfin serve [--port N]` | Start the local dashboard (net worth, investments, cash) on `http://127.0.0.1:N/`, default port 8000. Always bound to 127.0.0.1. |
+| `famfin serve [--port N]` | Start the local dashboard (net worth, investments with source tabs and a pie chart, cash) on `http://127.0.0.1:N/`, default port 8000. Always bound to 127.0.0.1. |
 | `famfin blueprints list [--dir D]` | List the available blueprints and their status. |
 | `famfin blueprints validate [--dir D]` | Check every blueprint against the schema. Exits 1 on any error. |
 | `famfin blueprints schema [-o file]` | Write the blueprint JSON Schema, for editor validation. |

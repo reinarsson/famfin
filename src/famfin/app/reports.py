@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 
 from famfin.app.report_models import (
     STALE_AFTER_DAYS,
+    UNKNOWN_SOURCE,
+    UNKNOWN_SOURCE_NAME,
     AllocationBucket,
     CashRow,
     CashView,
@@ -17,6 +20,8 @@ from famfin.app.report_models import (
     HoldingType,
     NetWorth,
     NetWorthPoint,
+    SourceTab,
+    UnknownSourceError,
 )
 from famfin.domain.model import (
     JOINT_OWNER,
@@ -86,12 +91,14 @@ class ReportService:
         base_currency: str,
         clock: Clock,
         accounts: list[Account] | None = None,
+        source_names: Mapping[str, str] | None = None,
     ) -> None:
         self._ledger = ledger
         self._fx = fx
         self._base_currency = base_currency
         self._clock = clock
         self._configured = accounts
+        self._source_names = dict(source_names or {})
 
     # Valuation date is the snapshot's own as_of, so a stale account is valued at its last known
     # rate rather than today's; see docs/SPEC.md "Currency conversion".
@@ -333,10 +340,19 @@ class ReportService:
             )
         ]
 
+    def _in_source(self, account_id: str, accounts: dict[str, Account], source: str | None) -> bool:
+        return source is None or self._source_of(account_id, accounts) == source
+
     def _coverage(
-        self, day: date, kind: SnapshotKind, accounts: dict[str, Account], member: str | None
+        self,
+        day: date,
+        kind: SnapshotKind,
+        accounts: dict[str, Account],
+        member: str | None,
+        source: str | None = None,
     ) -> list[SnapshotCoverage]:
-        return self._scoped_coverage(self._ledger.get_coverage(day, kind), accounts, member)
+        scoped = self._scoped_coverage(self._ledger.get_coverage(day, kind), accounts, member)
+        return [c for c in scoped if self._in_source(c.account_id, accounts, source)]
 
     def _has_snapshot_on(self, day: date, accounts: dict[str, Account], member: str) -> bool:
         coverage = self._scoped_coverage(self._ledger.get_coverage(as_of=day), accounts, member)
@@ -355,12 +371,62 @@ class ReportService:
             points.append(NetWorthPoint(as_of=day, total=worth.total, complete=worth.complete))
         return points
 
-    def holdings(self, as_of: date | None = None, member: str | None = None) -> Holdings:
+    @staticmethod
+    def _source_id(account: Account | None) -> str:
+        return account.source_id if account else UNKNOWN_SOURCE
+
+    def _source_of(self, account_id: str, accounts: dict[str, Account]) -> str:
+        return self._source_id(accounts.get(account_id))
+
+    def _source_name(self, source_id: str) -> str:
+        if source_id == UNKNOWN_SOURCE:
+            return UNKNOWN_SOURCE_NAME
+        return self._source_names.get(source_id, source_id)
+
+    def _source_tabs(
+        self,
+        valuations: list[tuple[AccountValuation, Decimal]],
+        positions: list[tuple[PositionSnapshot, Decimal]],
+        accounts: dict[str, Account],
+    ) -> list[SourceTab]:
+        ids = {self._source_of(v.account_id, accounts) for v, _ in valuations} | {
+            self._source_of(p.account_id, accounts) for p, _ in positions
+        }
+        return sorted(
+            (SourceTab(id=i, name=self._source_name(i)) for i in ids),
+            key=lambda tab: (tab.name, tab.id),
+        )
+
+    # A source is known when configured, held by a ledger account or shown as a tab.
+    def _narrow_to_source(
+        self,
+        valuations: list[tuple[AccountValuation, Decimal]],
+        positions: list[tuple[PositionSnapshot, Decimal]],
+        accounts: dict[str, Account],
+        tabs: list[SourceTab],
+        source: str,
+    ) -> tuple[list[tuple[AccountValuation, Decimal]], list[tuple[PositionSnapshot, Decimal]]]:
+        known = {a.source_id for a in accounts.values()} | set(self._source_names)
+        if source not in known | {tab.id for tab in tabs}:
+            raise UnknownSourceError(source)
+        return (
+            [(v, w) for v, w in valuations if self._in_source(v.account_id, accounts, source)],
+            [(p, w) for p, w in positions if self._in_source(p.account_id, accounts, source)],
+        )
+
+    def holdings(
+        self, as_of: date | None = None, member: str | None = None, *, source: str | None = None
+    ) -> Holdings:
         day = self._resolve_date(as_of)
         accounts = self._account_lookup()
         valuations = self._scoped_valuations(day, accounts, member)
         valued = {v.account_id for v, _ in valuations}
         positions = self._scoped_positions(day, accounts, member, valued)
+        tabs = self._source_tabs(valuations, positions, accounts)
+        if source is not None:
+            valuations, positions = self._narrow_to_source(
+                valuations, positions, accounts, tabs, source
+            )
         collector = _Collector(warnings=[])
         splits = [self._split_valuation(v, w, collector) for v, w in valuations]
         converted = [
@@ -403,8 +469,8 @@ class ReportService:
                 )
             )
         coverage = self._dating_coverage(
-            self._coverage(day, SnapshotKind.POSITIONS, accounts, member)
-            + self._coverage(day, SnapshotKind.VALUATIONS, accounts, member),
+            self._coverage(day, SnapshotKind.POSITIONS, accounts, member, source)
+            + self._coverage(day, SnapshotKind.VALUATIONS, accounts, member, source),
             valued,
         )
         return Holdings(
@@ -416,6 +482,7 @@ class ReportService:
             warnings=collector.warnings,
             data_as_of=max((c.as_of for c in coverage), default=None),
             stale_accounts=self._stale_aliases(coverage, accounts, day),
+            tabs=tabs,
         )
 
     # Cost less cash is the cost of what is invested; the gain is total value less cost either
@@ -429,6 +496,7 @@ class ReportService:
         account_share: Decimal | None,
     ) -> HoldingRow:
         valuation, invested = split.valuation, split.invested
+        source_id = self._source_id(account)
         value = replace(split.total, base=invested)
         cost: Converted | None = None
         gain = None
@@ -446,6 +514,8 @@ class ReportService:
             share = invested.amount / total.amount
         return HoldingRow(
             account_alias=account.alias if account else valuation.account_id,
+            source_id=source_id,
+            source_name=self._source_name(source_id),
             owner=account.owner if account else UNKNOWN_OWNER,
             symbol="",
             isin=None,
@@ -471,6 +541,7 @@ class ReportService:
         collector: _Collector,
         account_share: Decimal | None,
     ) -> HoldingRow:
+        source_id = self._source_id(account)
         cost = (
             None
             if position.cost_basis is None
@@ -484,6 +555,8 @@ class ReportService:
             share = value.base.amount / total.amount
         return HoldingRow(
             account_alias=account.alias if account else position.account_id,
+            source_id=source_id,
+            source_name=self._source_name(source_id),
             owner=account.owner if account else UNKNOWN_OWNER,
             symbol=position.instrument.symbol,
             isin=position.instrument.isin,
